@@ -469,12 +469,24 @@ def test_invalid_action_raises():
 
 ---
 
+### Task 11b: 메타 반영 봇 + 재밸런스 + 2차 파일럿 [opus] (1차 파일럿 결과에 따른 추가, spec §10.0)
+
+**Files:**
+- Modify: `src/tftrl/bots.py` (`FastHighValueBot`, 이름 `"fasthv"`, `LOBBIES`, `sample_random_lobby`), `src/tftrl/config.py`(밸런스 수치), `scripts/balance_check.py`(새 로비·기준), `tests/test_bots.py`, `results/balance_report.md`
+- Create: `results/pilot2.md`
+
+- [ ] **Step 1:** `runs/pilot_eval/ppo_3m_decisions.csv`·`ppo_3m.csv`(1차 PPO 정책 1000판 로그)에서 라인·라운드별 레벨·리롤 모드·증강 선택 통계를 뽑아 `FastHighValueBot` 규칙으로 옮긴다(예: 고밸류 라인, AD/AP는 공통 규칙, 4-1 L8, 5-1 이후 L9, 리롤 모드 분포를 라운드 구간별 결정 규칙으로). 테스트: 마스크 내 행동만, 4-1 레벨 8 도달 비율 ≥ 40%(100판).
+- [ ] **Step 2:** 새 `DEFAULT_LOBBY` = `["reroll","reroll","fourcost","fourcost","highvalue","fasthv","fasthv"]` (랜덤봇 제외 — 지배 전략을 두 명이 쓰는 메타). `sample_random_lobby`는 {reroll, fourcost, highvalue, fasthv}에서 균등 추출(랜덤봇 50% 1자리 유지). 로비 변형 `LOBBIES["fasthv"]` = fasthv 6 + random 1 추가.
+- [ ] **Step 3:** 밸런스 재검증 — balance_check 로비 = 새 DEFAULT_LOBBY + 에이전트 자리에 각 봇 유형을 번갈아(유형당 같은 판 수). 새 게이트: 규칙 봇 4종(reroll, fourcost, highvalue, fasthv) 평균 등수가 모두 **[4.0, 5.0]** 안이고 최고–최저 차이 ≤ 0.6. 조정 가능 대상은 Task 6과 동일(경제 실제 수치 유지), 최대 6회. 조건별 최적 라인 표도 다시 낸다. 결과를 `results/balance_report.md`에 "2차 밸런스(메타 반영)" 절로 추가(1차 내용은 유지).
+- [ ] **Step 4:** `uv run pytest -q` 전체 통과 → 커밋 `feat: meta bot (fast high-value) + rebalance` → push.
+- [ ] **Step 5:** 2차 파일럿: PPO 3M, DQN 3M (seed 0, n_envs 8, default 로비)를 동시에 실행 → 1000판 평가(새 default 로비) + 봇 5종 기준선 + 1차 파일럿과 같은 행동 요약 표(라인 분포, 연패, 4-1 레벨, 리롤 뭉치 시 리롤 라인 비율, 증강 등급별 등수, 다른 플레이어 경합 수에 따른 라인 선택). `results/pilot2.md`에 1차 대비 비교와 판정("단일 라인 ≤ 70%인가, 조건부 행동이 생겼나")을 적고 커밋·push. 판정이 나빠도 본 실험으로 진행하며, 결과를 그대로 보고한다.
+
 ### Task 11: 실험 실행·감시 [opus]
 
 **Files:**
 - Create: `scripts/run_experiments.ps1`, `results/experiments.md`
 
-**실험 목록** (`TOTAL_STEPS` = Task 7 권장값, 동시 실행 3–4개, 각 n_envs=4):
+**실험 목록** (`TOTAL_STEPS` = 3,000,000 — 1차 파일럿 권장, 동시 실행 4개, 각 n_envs=8, run당 약 45분; 로비는 Task 11b의 새 DEFAULT_LOBBY):
 | 그룹 | 실행 | 수 |
 |---|---|---|
 | main | dqn·ppo × seed 0–4, ranker | 10 |
