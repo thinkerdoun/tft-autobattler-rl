@@ -22,4 +22,4 @@ def test_unit_power_scaling():
     u2 = next(u for u in UNITS if u.cost == 2)
     assert unit_base_power(u2, 3) == pytest.approx(1.35 * 2.7 * 2.1)  # Task 6: REROLL_3STAR_BONUS 1.3 → 2.1
     u4 = next(u for u in UNITS if u.cost == 4)
-    assert unit_base_power(u4, 2) == pytest.approx(2.1 * 1.64)  # Task 6: COST_POWER[4] 2.5 → 2.1
+    assert unit_base_power(u4, 2) == pytest.approx(4.2 * 1.64)  # Task 6: COST_POWER[4] 2.5 → 2.1, Task 11c(v3): → 4.2

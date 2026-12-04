@@ -40,23 +40,27 @@ SHOP_DILUTION_ENABLED = True
 # ---------------------------------------------------------------- 아이템
 # 키는 items.Component의 이름 (순환 import를 피하려고 문자열 사용)
 COMPONENT_WEIGHTS = {"AD": 3 / 8, "AP": 2 / 8, "DEF": 3 / 8}
-FIT_BONUS = {"fit": 0.40, "partial": 0.20, "none": 0.10}
+ITEM_MULT = {"fit": 1.4, "partial": 1.15, "none": 1.05}  # 캐리 아이템 배율(장착 아이템별 곱) — spec §10.0b 고정값
 MAX_ITEMS_PER_UNIT = 3
 MAX_ITEMS = 9
 
 # ---------------------------------------------------------------- 기물 파워
-COST_POWER = {1: 1.0, 2: 1.35, 3: 1.8, 4: 2.1, 5: 7.0}  # Task 6 조정 (초기값 4: 2.5, 5: 3.4 → 5.5), Task 11b 5: 5.5 → 7.0
+COST_POWER = {1: 1.0, 2: 1.35, 3: 1.8, 4: 4.2, 5: 7.5}  # Task 6: 4: 2.5→2.1, 5: 3.4→5.5 · Task 11b: 5→7.0 · Task 11c(v3): 4→4.2, 5→7.5
 STAR_MULT = {1: 1.0, 2: 1.64, 3: 2.7}
 REROLL_3STAR_BONUS = 2.1  # Task 6 밸런스 조정 (초기값 1.3)
 MAX_STAR_BY_COST = {1: 3, 2: 3, 3: 3, 4: 2, 5: 2}
 
-# ---------------------------------------------------------------- 보드 파워 계수 (spec §5.5, Task 6에서 조정 가능)
-SYNERGY_PER_UNIT = 0.03  # 보드 위 라인 타깃 기물 1개당 (Task 6 밸런스 조정, 초기값 0.05)
-SYNERGY_CAP = 0.30
-EMBLEM_SYNERGY_UNITS = 2  # 상징 증강 1개 = 타깃 기물 2개 몫
+# ---------------------------------------------------------------- 보드 파워 v3 계수 (spec §10.0b, Task 11c에서 조정)
+# 보드 파워 = 캐리 파워 × 전열 계수 × 시너지 계수 × 증강 배율 + 보조 기물 항. 레벨(기물 수)은 직접 들어가지 않는다.
+SYNERGY_MAX = 0.30  # 덱 핵심 기물(LINE_TARGETS) 전 종류를 보드에 갖췄을 때 +30%, 종류 비율에 비례
+EMBLEM_SYNERGY = 0.10  # 상징 증강 1개당 시너지 +0.10 ("+1단계")
 FRONTLINE_WEIGHTS = {"PURE_TANK": 1.5, "CC_TANK": 1.0, "AD_BRUISER": 0.75, "AP_BRUISER": 0.75}  # × 별
-FRONTLINE_BASE = 0.7
-FRONTLINE_PER_POINT = 0.15
+FRONTLINE_ITEM_POINTS = {"fit": 1.0, "partial": 0.5, "none": 0.0}  # 캐리가 아닌 전열 기물이 든 아이템 1개당
+FRONTLINE_MIN = 0.6
+FRONTLINE_MAX = 1.3
+FRONTLINE_PER_POINT = 0.12  # 전열 계수 = clip(MIN + PER_POINT × 전열 점수, MIN, MAX)
+FILLER_WEIGHT = 1.0  # 덱 밖 기물 기본 파워 합 × 가중치 (Task 11c 조정, 초기 0.5)
+FILLER_CAP = 12.0  # 보조 기물 항 상한 (Task 11c 조정, 초기 6.0)
 CC_PER_STAR = 0.04
 CC_CAP = 0.25
 
