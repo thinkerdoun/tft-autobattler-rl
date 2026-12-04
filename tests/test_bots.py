@@ -1,0 +1,114 @@
+import numpy as np
+
+from tftrl.actions import Phase, action_mask, decode_round
+from tftrl.augments import AUGMENT_BY_NAME, scaled
+from tftrl.bots import (
+    DEFAULT_LOBBY, LOBBIES, FourCostBot, HighValueBot, RandomBot, RerollBot, carry_dmg, in_danger, make_bots,
+    sample_random_lobby,
+)
+from tftrl.items import Component, Item
+from tftrl.player import PlayerState
+
+RNG = np.random.default_rng(0)
+
+
+def _round(bot, p, stage, rnd):
+    ctx = {"stage": stage, "round": rnd}
+    return decode_round(bot.act(Phase.ROUND, p, ctx, action_mask(Phase.ROUND, p, ctx), RNG))
+
+
+def _offers(*names, tier=1):
+    return {"stage": 2, "round": 1, "offers": [scaled(AUGMENT_BY_NAME[n], tier) for n in names], "tier": tier}
+
+
+def test_lobby_definitions():
+    assert DEFAULT_LOBBY == ["reroll", "reroll", "fourcost", "fourcost", "highvalue", "highvalue", "random"]
+    assert LOBBIES["random"] is None and LOBBIES["reroll"] == ["reroll"] * 6 + ["random"]
+    assert all(len(v) == 7 for v in LOBBIES.values() if v is not None)
+    assert [type(b) for b in make_bots(["reroll", "fourcost", "highvalue", "random"])] == [
+        RerollBot, FourCostBot, HighValueBot, RandomBot]
+
+
+def test_sample_random_lobby():
+    rng = np.random.default_rng(1)
+    lobbies = [sample_random_lobby(rng) for _ in range(200)]
+    assert all(len(lb) == 7 and lb.count("random") <= 1 for lb in lobbies)
+    frac_random = np.mean(["random" in lb for lb in lobbies])
+    assert 0.35 < frac_random < 0.65
+    assert len({tuple(lb) for lb in lobbies}) > 20
+
+
+def test_carry_dmg():
+    p = PlayerState(pid=0)
+    assert carry_dmg(p) == 0
+    p.components = [Component.AP, Component.AP, Component.AD]; assert carry_dmg(p) == 1
+    p.components = [Component.AD]; p.items = [Item.AP_CARRY_ITEM]; assert carry_dmg(p) == 1
+    p.items = []; p.components = [Component.AD, Component.AP]; p.line = 1
+    assert carry_dmg(p) == 1  # 동률이면 현재 유지
+
+
+def test_augment_choice():
+    p = PlayerState(pid=0)
+    ctx = _offers("목돈", "리롤 도우미", "리롤 뭉치")
+    assert RerollBot().act(Phase.AUGMENT, p, ctx, action_mask(Phase.AUGMENT, p, ctx), RNG) == 2
+    ctx = _offers("목돈", "강화", "금고")
+    assert FourCostBot().act(Phase.AUGMENT, p, ctx, action_mask(Phase.AUGMENT, p, ctx), RNG) == 1
+    ctx = _offers("강화", "금고", "큰 그림")
+    assert HighValueBot().act(Phase.AUGMENT, p, ctx, action_mask(Phase.AUGMENT, p, ctx), RNG) == 2
+    ctx = _offers("강화", "금고", "재료 꾸러미")
+    assert HighValueBot().act(Phase.AUGMENT, p, ctx, action_mask(Phase.AUGMENT, p, ctx), RNG) == 1
+
+
+def test_craft_priority():
+    p = PlayerState(pid=0)
+    p.components = [Component.AD, Component.AD, Component.DEF]
+    m = action_mask(Phase.CRAFT, p, {})
+    assert RerollBot().act(Phase.CRAFT, p, {}, m, RNG) == list(Item).index(Item.AD_CARRY_ITEM)
+    p.components = [Component.AD, Component.AP]
+    assert RerollBot().act(Phase.CRAFT, p, {}, action_mask(Phase.CRAFT, p, {}), RNG) == 6  # 범용템만 가능 → 보류
+    p.components = [Component.DEF, Component.DEF, Component.AP]
+    assert RerollBot(dmg=1).act(Phase.CRAFT, p, {}, action_mask(Phase.CRAFT, p, {}), RNG) == list(Item).index(Item.AP_BRUISER_ITEM)
+
+
+def test_carousel_choice():
+    p = PlayerState(pid=0); p.components = [Component.AP]
+    ctx = {"carousel_left": [Component.AD, Component.AP, Component.DEF]}
+    assert FourCostBot().act(Phase.CAROUSEL, p, ctx, action_mask(Phase.CAROUSEL, p, ctx), RNG) == 1
+    ctx = {"carousel_left": [Component.AD, Component.DEF]}
+    assert FourCostBot().act(Phase.CAROUSEL, p, ctx, action_mask(Phase.CAROUSEL, p, ctx), RNG) == 2
+    ctx = {"carousel_left": [Component.AD]}
+    assert FourCostBot().act(Phase.CAROUSEL, p, ctx, action_mask(Phase.CAROUSEL, p, ctx), RNG) == 0
+
+
+def test_level_curve_and_rolls():
+    p = PlayerState(pid=0); p.level, p.gold = 3, 30
+    ra = _round(RerollBot(), p, 2, 1); assert ra.level_up and ra.roll_mode == 0 and ra.line // 2 == 0
+    p.level = 5; ra = _round(RerollBot(), p, 3, 2); assert ra.level_up and ra.roll_mode == 1
+    p.level = 6; ra = _round(RerollBot(), p, 3, 5); assert not ra.level_up
+    p.level = 7; ra = _round(FourCostBot(), p, 4, 2); assert ra.level_up and ra.roll_mode == 2 and ra.line // 2 == 1
+    p.level = 7; ra = _round(FourCostBot(), p, 3, 6); assert not ra.level_up and ra.roll_mode == 0
+    p.level = 8; ra = _round(FourCostBot(), p, 5, 1); assert ra.roll_mode == 1
+    p.level = 8; ra = _round(HighValueBot(), p, 5, 2); assert ra.level_up and ra.roll_mode == 0 and ra.line // 2 == 2
+    p.level = 9; ra = _round(HighValueBot(), p, 5, 3); assert not ra.level_up and ra.roll_mode == 3
+
+
+def test_highvalue_loss_mode_stage2_only():
+    p = PlayerState(pid=0)
+    assert _round(HighValueBot(), p, 2, 2).loss_mode and not _round(HighValueBot(), p, 3, 1).loss_mode
+    assert not _round(RerollBot(), p, 2, 2).loss_mode
+
+
+def test_danger_state():
+    p = PlayerState(pid=0); p.hp = 2 * (6 + 5)  # 스테이지 2: 다음 스테이지 피해 6
+    assert in_danger(p, 2)
+    p.level = 5
+    ra = _round(HighValueBot(), p, 2, 3); assert ra.roll_mode == 2 and not ra.loss_mode
+    ra = _round(RerollBot(), p, 2, 3); assert ra.roll_mode == 2
+    p.level = 7; ra = _round(FourCostBot(), p, 4, 1); assert ra.level_up and ra.roll_mode == 2
+    p.hp = 60; assert not in_danger(p, 2)
+
+
+def test_random_bot_uses_mask():
+    p = PlayerState(pid=0); p.components = [Component.AD, Component.DEF]
+    m = action_mask(Phase.CRAFT, p, {})
+    assert all(m[RandomBot().act(Phase.CRAFT, p, {}, m, np.random.default_rng(s))] for s in range(50))
