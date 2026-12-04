@@ -110,6 +110,13 @@ def fake(tmp_path_factory):
             stem = name if lob == "default" else f"{name}__{lob}"
             g.to_csv(evald / f"{stem}.csv", index=False)
             dec.to_csv(evald / f"{stem}_decisions.csv", index=False)
+    # 경합 기록 (scripts/eval_contention.py 형식): main_dqn_s0만 → 해당 run만 병합돼야 함
+    main0 = pd.read_csv(evald / "main_dqn_s0_ranker.csv")
+    cont = {"game": main0.game, "seed": main0.seed, "placement": main0.placement}
+    for cp in ("32", "41", "51"):
+        cont[f"others_line_{cp}"] = [";".join(map(str, rng.integers(0, 3, 6))) for _ in range(len(main0))]
+        cont[f"chosen_line_{cp}"] = rng.integers(0, 6, len(main0))
+    pd.DataFrame(cont).to_csv(evald / "main_dqn_s0_ranker__contention.csv", index=False)
     for b in ["reroll", "fasthv", "random"]:
         g, dec = _games_and_decisions(rng, 120, 0.5)
         g.to_csv(evald / f"bot_{b}.csv", index=False)
@@ -128,7 +135,8 @@ def test_outputs_created(fake):
                 "fig_hparams.png", "tab_lobby_variants.md", "fig_line_by_augment.png", "fig_tier_pattern.png",
                 "fig_free_reroll_line.png", "fig_dmg_by_items.png", "fig_commit_round.png",
                 "fig_lossstreak_by_early_power.png", "fig_level_timeline.png", "fig_decision_time_conditioning.png",
-                "tab_decision_time.md", "tab_env_iterations.md", "fig_ppo_entropy.png", "tab_ppo_entropy.md"]
+                "tab_decision_time.md", "tab_env_iterations.md", "fig_ppo_entropy.png", "tab_ppo_entropy.md",
+                "fig_contention.png", "tab_contention.md"]
     for name in expected:
         p = fake["out"] / name
         assert p.exists() and p.stat().st_size > 0, name
@@ -190,3 +198,24 @@ def test_compare_wording():
     c = pd.Series({"mean": 0.1, "half": 0.05, "n_units": 5})
     assert "뚜렷하지 않다" in an.compare(a, b, "A", "B", pct=True)
     assert "A 쪽이 더 높다" in an.compare(a, c, "A", "C", pct=True)
+
+
+def test_contention_merged(fake):
+    """<run>__contention.csv가 있는 run만 병합 → DQN 5-1 행 = main_dqn_s0의 판 수."""
+    tab = (fake["out"] / "tab_contention.md").read_text(encoding="utf-8")
+    assert "| DQN | 3-2 | 120 |" in tab and "| DQN | 5-1 | 120 |" in tab
+    assert "| PPO |" not in tab
+
+
+def test_contention_frame_values(tmp_path):
+    """고른 라인 경합·다른 5개 라인 평균·덜 붐비는 캐리 유형(라인 index ^ 1과 비교, 동률 NaN)."""
+    pd.DataFrame({"game": [0, 1], "seed": [1, 2], "placement": [3, 4], "others_line_51": ["0;2;1;1;1;2", "1;1;0;0;3;2"],
+                  "chosen_line_51": [0, 4]}).to_csv(tmp_path / "r__contention.csv", index=False)
+    A = an.Analyzer.__new__(an.Analyzer)
+    A.eval_dir, A._csv, A.logs = tmp_path, {}, []
+    e = an.Ent("dqn", "DQN", "#000", ["r"], pd.DataFrame({"run": ["r", "r"], "game": [0, 1], "placement": [3, 4]}))
+    f = an.contention_frame(A, e)
+    assert f.chosen.tolist() == [0, 3]
+    assert f.others.tolist() == pytest.approx([7 / 5, 4 / 5])
+    assert f.less.tolist() == [1.0, 0.0]  # 0 vs 2 → 덜 붐빔, 3 vs 2 → 더 붐빔
+    assert A.logs == []

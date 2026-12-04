@@ -8,6 +8,7 @@
   config.json에 total_wall_sec가 없으면(학습 중) 건너뛴다.
 - 평가 CSV: 기본 로비 `<eval>/<run>.csv`, 로비 변형 `<eval>/<run>__<lobby>.csv`, 봇 `<eval>/bot_<name>.csv`,
   결정 로그는 같은 이름 + `_decisions.csv` (열 정의는 scripts/evaluate.py docstring).
+- 경합 기록(있으면): `<eval>/<run>__contention.csv`, `<eval>/bot_<name>__contention.csv` (scripts/eval_contention.py).
 
 CI 규칙: 모든 수치는 평균 ± 95% CI (`tftrl.stats.mean_ci`). 한 조건에 run(시드)이 2개 이상이면 시드별 값의 CI,
 run이 1개(봇, 시드 1개 조건)이면 판 단위 값의 CI. 데이터가 없는 그림은 건너뛰고 로그를 남긴다.
@@ -883,42 +884,109 @@ def fig_decision_time_conditioning(A: Analyzer, agents: list[Ent]) -> dict:
     A.save(fig, "fig_decision_time_conditioning.png")
     tab = md_table(["정책", "증강", "획득 판", "획득 전 리롤", "(미획득 같은 라운드)", "획득 후 리롤",
                     "(미획득 같은 라운드)", "획득 전 초과분", "이중차분 (후 초과 - 전 초과)"], rows)
-    extra = contention_table(A, agents)
     A.save_md("# 결정 시점 기준 조건부 분석\n\n"
               "획득 전 = 그 증강을 처음 보유한 라운드 결정 직전 3개, 획득 후 = 그 결정부터 3개. "
               "괄호 = 같은 run에서 그 증강을 끝내 얻지 못한 판들의 같은 (스테이지, 라운드) 리롤 라인 비율. "
               "초과분 = 획득 판 − 미획득 판. 이중차분 = 획득 후 초과분 − 획득 전 초과분(라운드 추세 제거). "
-              "판 단위로 평균한 뒤 CI(시드 ≥2이면 시드 단위).\n\n" + tab + extra,
+              "판 단위로 평균한 뒤 CI(시드 ≥2이면 시드 단위).\n\n" + tab,
               "tab_decision_time.md")
     body.insert(0, "증강: 획득 직전·직후 라운드 결정을 같은 라운드의 미획득 판과 비교한다. 획득 전부터 리롤이 많으면 "
                    "'라인을 먼저 정하고 증강을 골랐다'(역인과), 획득 후에만 늘면 '증강을 보고 라인을 바꿨다'로 읽는다. "
                    "재료: 첫 회전초밥(2-4) 전 재료는 PvE 무작위 드롭이라 정책이 고른 것이 아니다(2-1 증강 일부가 아이템을 줄 수 있음). "
                    "이 구간에서도 재료 쪽 캐리를 고르면 '재료→캐리' 방향의 근거가 된다.\n")
-    if extra:
-        body.append(extra)
     A.section("추가 1. 결정 시점 기준 조건부 분석 (fig_decision_time_conditioning.png, tab_decision_time.md)",
               tab + "\n" + "\n".join(body))
     return verdicts
 
 
-def contention_table(A: Analyzer, agents: list[Ent]) -> str:
-    """평가 CSV에 5-1 경합 열(others_line_51, chosen_line_51)이 있을 때만: 고른 라인의 경합 수 vs 다른 5개 라인 평균."""
-    rows = []
-    for e in agents:
-        g = e.games
-        if not {"others_line_51", "chosen_line_51"} <= set(g.columns):
+CONT_CPS = [("32", "3-2"), ("41", "4-1"), ("51", "5-1")]
+
+
+def contention_frame(A: Analyzer, e: Ent) -> pd.DataFrame:
+    """run별 경합 기록 → 긴 표(run, game, cp, chosen, others, less). 출처: <eval>/<run>__contention.csv
+    (scripts/eval_contention.py, 같은 판 집합) 또는 평가 CSV 자체의 others_line_* 열(3차 파일럿 래퍼 형식)."""
+    frames = []
+    for run in e.runs:
+        p = A.eval_dir / (f"bot_{run}__contention.csv" if e.is_bot else f"{run}__contention.csv")
+        g = A.read(p)
+        base = e.games[e.games.run == run]
+        if g is not None:
+            chk = g.merge(base[["game", "placement"]], on="game", suffixes=("", "_eval"))
+            bad = int((chk.placement != chk.placement_eval).sum())
+            if bad:
+                A.log(f"{p.name}: 평가 CSV와 등수가 다른 판 {bad}개 (판 집합·정책 확인 필요)")
+        elif any(f"others_line_{cp}" in base.columns for cp, _ in CONT_CPS):
+            g = base
+        else:
             continue
-        g = g.dropna(subset=["others_line_51", "chosen_line_51"]).copy()
-        cnt = g.others_line_51.astype(str).map(lambda s: [int(x) for x in s.split(";")])
-        ch = g.chosen_line_51.astype(int)
-        g["_chosen"] = [c[i] for c, i in zip(cnt, ch)]
-        g["_others"] = [(sum(c) - c[i]) / 5 for c, i in zip(cnt, ch)]
-        rows.append([e.label, len(g), fmt(ci_scalar(g, "_chosen", e.unit)), fmt(ci_scalar(g, "_others", e.unit))])
-    if not rows:
-        A.log("경합 분석: 평가 CSV에 others_line_51 열이 없어 건너뜀 (evaluate.py 기본 출력에는 없음)")
-        return ""
-    return "\n### 5-1 경합 (평가 CSV에 경합 열이 있는 경우)\n\n" + md_table(
-        ["정책", "판 수", "고른 라인의 다른 생존자 수", "다른 5개 라인 평균"], rows)
+        for cp, label in CONT_CPS:
+            oc, cc = f"others_line_{cp}", f"chosen_line_{cp}"
+            if oc not in g.columns:
+                continue
+            x = g[g[oc].notna() & (g[oc].astype(str) != "")]
+            cnt = [[int(v) for v in str(o).split(";")] for o in x[oc]]
+            ch = x[cc].astype(int).tolist()
+            # 같은 종류의 다른 캐리 유형 = 라인 index의 마지막 비트만 바꾼 것 (index = 종류*2 + AD/AP)
+            less = [np.nan if c[i] == c[i ^ 1] else float(c[i] < c[i ^ 1]) for c, i in zip(cnt, ch)]
+            frames.append(pd.DataFrame({"run": run, "game": x.game.to_numpy(), "cp": label,
+                                        "chosen": [c[i] for c, i in zip(cnt, ch)],
+                                        "others": [(sum(c) - c[i]) / 5 for c, i in zip(cnt, ch)], "less": less}))
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def fig_contention(A: Analyzer, agents: list[Ent], bots: list[Ent]) -> None:
+    data = [(e, contention_frame(A, e)) for e in agents + bots]
+    data = [(e, f) for e, f in data if len(f)]
+    if not data:
+        return A.skip("fig_contention", "경합 기록 없음 (<run>__contention.csv 없음 — scripts/eval_contention.py로 생성)")
+    cps = [label for _, label in CONT_CPS]
+    fig, axes = plt.subplots(1, 2, figsize=(13, 4.5))
+    w = 0.8 / len(data)
+    rows, body = [], []
+
+    def get(t, c):
+        return t.loc[c] if c in t.index else None
+
+    for k, (e, f) in enumerate(data):
+        ch, ot = ci_table(f, "cp", "chosen", e.unit), ci_table(f, "cp", "others", e.unit)
+        ls = ci_table(f.dropna(subset=["less"]), "cp", "less", e.unit)
+        x = np.arange(len(cps)) + (k - (len(data) - 1) / 2) * w
+        bar_ci(axes[0], x, [get(ch, c) for c in cps], e.color, w, f"{e.label}: 고른 라인")
+        axes[0].scatter(x, [get(ot, c)["mean"] if get(ot, c) is not None else np.nan for c in cps], color="black",
+                        marker="_", s=200, zorder=3, label="다른 5개 라인 평균" if k == 0 else None)
+        bar_ci(axes[1], x, [get(ls, c) for c in cps], e.color, w, e.label, pct=True)
+        for c in cps:
+            if get(ch, c) is not None:
+                rows.append([e.label, c, int(ch.loc[c, "n_games"]), fmt(ch.loc[c]), fmt(get(ot, c)),
+                             fmt(get(ls, c), True)])
+        if "5-1" in ch.index:
+            body.append(f"- {e.label}, 5-1 고른 라인의 경합 수 vs 다른 5개 라인 평균: "
+                        + compare(ch.loc["5-1"], ot.loc["5-1"], "고른 라인", "다른 라인 평균"))
+        if "5-1" in ls.index:
+            r = ls.loc["5-1"]
+            body.append(f"- {e.label}, 5-1 같은 종류 안에서 덜 붐비는 캐리 유형을 고른 비율 {fmt(r, True)} "
+                        + ("(50%와 CI가 겹쳐 뚜렷하지 않다)." if abs(r["mean"] - 0.5) <= r["half"]
+                           else "(50%와 CI가 겹치지 않는다)."))
+    axes[0].set_xticks(range(len(cps)), cps)
+    axes[0].set_xlabel("라운드 결정 시점 (그 라운드 이후 첫 라운드 결정)")
+    axes[0].set_ylabel("같은 라인(6종)의 다른 생존자 수 (명)")
+    axes[0].set_title("고른 라인의 경합 vs 다른 5개 라인 평균(검은 선)")
+    axes[0].legend(fontsize=7, ncol=4, loc="upper center", bbox_to_anchor=(0.5, -0.2))
+    axes[1].axhline(50, color="#8c8c8c", ls="--", lw=1)
+    axes[1].set_xticks(range(len(cps)), cps)
+    axes[1].set_xlabel("라운드 결정 시점")
+    axes[1].set_ylabel("덜 붐비는 캐리 유형 선택 비율 (%, 동률 제외)")
+    axes[1].set_title("같은 라인 종류 안에서 덜 붐비는 AD/AP를 골랐나")
+    axes[1].legend(fontsize=7)
+    fig.suptitle("결정 시점 라인 경합 (scripts/eval_contention.py 기록, 95% CI)")
+    fig.tight_layout()
+    A.save(fig, "fig_contention.png")
+    tab = md_table(["정책", "시점", "판 수", "고른 라인 경합", "다른 5개 라인 평균", "덜 붐비는 유형 선택"], rows)
+    A.save_md("# 결정 시점 라인 경합\n\n경합 = 에이전트를 뺀 생존자 중 같은 라인(종류×AD/AP)인 인원. "
+              "기본 로비는 봇 구성이 고정이라 경합 변화 폭이 작다.\n\n" + tab, "tab_contention.md")
+    body.append("- 기본 로비는 봇 구성이 고정이라 경합이 판마다 크게 달라지지 않는다. 고른 라인의 경합이 낮은 것은 "
+                "고정 전략(예: 봇이 덜 쓰는 캐리 유형)의 결과일 수도 있으므로, 라인 다양성이 있는 정책에서만 적응의 근거로 읽는다.")
+    A.section("결정 시점 라인 경합 (fig_contention.png, tab_contention.md)", tab + "\n" + "\n".join(body))
 
 
 # ------------------------------------------------------------------ 추가 2. 환경 반복 비교 (하드코딩)
@@ -1021,7 +1089,7 @@ def write_summary(A: Analyzer, verdicts: dict) -> None:
     if verdicts:
         lines += ["## 판정 초안: 증강에 맞춰 운영을 바꾸는가", ""]
         lines += [f"- {ALGO_KO.get(k, k)}, {aug}: {v}" for (k, aug), v in verdicts.items()]
-        lines += ["- 한계: 증강 제시 목록은 로그에 없어 '제시됐지만 고르지 않은' 경우를 볼 수 없다. 경합 수는 evaluate.py 결정 로그에 없어 결정 시점 경합 분석은 하지 못했다.", ""]
+        lines += ["- 한계: 증강 제시 목록은 로그에 없어 '제시됐지만 고르지 않은' 경우를 볼 수 없다. 경합은 evaluate.py 결정 로그에 없어 scripts/eval_contention.py 결과(<run>__contention.csv)가 있을 때만 분석한다.", ""]
     lines += A.sections
     lines += ["## 생성물", "", ", ".join(A.outputs) or "없음", "", "## 로그 (건너뛴 분석 포함)", ""]
     lines += [f"- {m}" for m in A.logs]
@@ -1052,6 +1120,7 @@ def main(argv=None) -> int:
     fig_lossstreak_by_early_power(A, agents)
     fig_level_timeline(A, agents, bots)
     verdicts = fig_decision_time_conditioning(A, agents)
+    fig_contention(A, agents, bots)
     tab_env_iterations(A, agents, verdicts)
     fig_ppo_entropy(A)
     write_summary(A, verdicts)
