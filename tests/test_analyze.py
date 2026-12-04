@@ -1,0 +1,192 @@
+"""scripts/analyze.py: 작은 가짜 run·평가 CSV(evaluate.py 형식)로 그림·표·요약 생성과 CI 계산 확인."""
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tftrl.stats import mean_ci
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+an = _load("analyze")
+ev = _load("evaluate")
+
+SR = [(1, 2), (1, 3), (1, 4)] + [(s, r) for s in (2, 3, 4, 5) for r in (1, 2, 3, 5, 6, 7)]
+LINES = ["reroll", "fourcost", "highvalue"]
+
+
+def _config(algo, seed, reward="ranker", lobby="default", ent=None, eps=None, done=True):
+    ac = {"lr": 3e-4 if algo == "ppo" else 1e-4}
+    if algo == "ppo":
+        ac["ent_coef"] = ent if ent is not None else 0.01
+    else:
+        ac["eps_decay_frac"] = eps if eps is not None else 0.3
+    cfg = {"args": {"algo": algo, "seed": seed, "reward": reward, "lobby": lobby, "total_steps": 40000},
+           "algo_config": ac}
+    if done:
+        cfg["total_wall_sec"] = 1.0
+    return cfg
+
+
+def _games_and_decisions(rng, n, reroll_bias):
+    """evaluate.py 열 형식의 가짜 게임·결정 로그. 리롤 도우미(3-2 획득) 판은 획득 후 리롤 라인을 고른다."""
+    games, decs = [], []
+    for g in range(n):
+        helper = rng.random() < 0.4
+        lines = [LINES[rng.integers(3)] for _ in SR]
+        for i, sr in enumerate(SR):
+            if helper and sr >= (3, 2) or rng.random() < reroll_bias:
+                lines[i] = "reroll"
+        dmg = ["AD" if rng.random() < 0.5 else "AP" for _ in SR]
+        placement = int(rng.integers(1, 9))
+        for i, (s, r) in enumerate(SR):
+            augs = ["목돈:0"] if (s, r) >= (2, 1) else []
+            if helper and (s, r) >= (3, 2):
+                augs.append("리롤 도우미:1")
+            if (s, r) in [(2, 1), (3, 2)]:
+                decs.append({"game": g, "stage": s, "round": r, "phase": "AUGMENT", "action": 0,
+                             "augments": ";".join(augs[:-1]), "level": 4})
+            decs.append({"game": g, "stage": s, "round": r, "phase": "ROUND", "action": int(rng.integers(96)),
+                         "level_up": 0, "roll_mode": int(rng.integers(4)), "chosen_line": lines[i],
+                         "chosen_dmg": dmg[i], "chosen_loss_mode": int(rng.random() < 0.2), "gold": 10, "hp": 50,
+                         "level": min(9, 2 + i // 3), "xp": 0, "streak": 0, "line": 0, "loss_mode": 0,
+                         "free_rerolls": 0, "items": "AD_CARRY_ITEM" if rng.random() < 0.3 else "",
+                         "components": ";".join(rng.choice(["AD", "AP", "DEF"], size=int(rng.integers(0, 4)))),
+                         "augments": ";".join(augs), "board_power": 1.0})
+        games.append({"game": g, "seed": 12345 + g, "placement": placement, "reward_ranker": 0.0,
+                      "augments": "목돈;리롤 도우미" if helper else "목돈", "aug_tiers": "0-1" if helper else "0",
+                      "aug_tier_sum": int(rng.integers(0, 5)), "got_free_reroll_aug": int(rng.random() < 0.3),
+                      "aug_econ_sum": float(rng.random() * 40), "aug_combat_sum": float(rng.random() * 30),
+                      "final_line": lines[-1], "final_dmg": dmg[-1],
+                      "last_pivot_round": "{}-{}".format(*SR[int(rng.integers(len(SR)))]),
+                      "n_loss_mode_rounds": int(rng.integers(0, 4)), "early_power_pct": float(rng.random() * 100),
+                      "items_ad": int(rng.integers(0, 6)), "items_ap": int(rng.integers(0, 6)),
+                      "items_def_based": 0, "final_level": 8, "level_at_4_1": 7})
+    return (pd.DataFrame(games, columns=ev.GAME_FIELDS),
+            pd.DataFrame(decs).reindex(columns=ev.DECISION_FIELDS))
+
+
+RUNS = {  # name -> config
+    "main_dqn_s0_ranker": _config("dqn", 0),
+    "main_dqn_s1_ranker": _config("dqn", 1),
+    "main_ppo_s0_ranker": _config("ppo", 0),
+    "reward_dqn_s0_symmetric": _config("dqn", 0, reward="symmetric"),
+    "hp-min_ppo_s0_ent0.05": _config("ppo", 0, ent=0.05),
+    "lobby-gen_dqn_s0_random": _config("dqn", 0, lobby="random"),
+    "main_ppo_s1_ranker": _config("ppo", 1, done=False),  # 학습 중 → 제외돼야 함
+    "pilot3_ppo": _config("ppo", 0),  # 그룹 접두어 없음 → 제외돼야 함
+}
+
+
+@pytest.fixture(scope="module")
+def fake(tmp_path_factory):
+    root = tmp_path_factory.mktemp("analyze")
+    runs, evald = root / "runs", root / "eval"
+    evald.mkdir()
+    rng = np.random.default_rng(0)
+    for k, (name, cfg) in enumerate(RUNS.items()):
+        d = runs / name
+        d.mkdir(parents=True)
+        (d / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        steps = np.arange(1, 5) * 10000
+        pd.DataFrame({"step": steps, "mean_placement": 5 - 0.2 * np.arange(4) + rng.random(4) * 0.1,
+                      "top4": 0.5, "win": 0.1, "bot2": 0.2}).to_csv(d / "eval_curve.csv", index=False)
+        lobbies = ["default", "random"] if name.startswith(("main", "lobby-gen")) else ["default"]
+        for lob in lobbies:
+            g, dec = _games_and_decisions(rng, 120, 0.1 * k)
+            stem = name if lob == "default" else f"{name}__{lob}"
+            g.to_csv(evald / f"{stem}.csv", index=False)
+            dec.to_csv(evald / f"{stem}_decisions.csv", index=False)
+    for b in ["reroll", "fasthv", "random"]:
+        g, dec = _games_and_decisions(rng, 120, 0.5)
+        g.to_csv(evald / f"bot_{b}.csv", index=False)
+        dec.to_csv(evald / f"bot_{b}_decisions.csv", index=False)
+    out, summary = root / "fig", root / "summary.md"
+    res = subprocess.run([sys.executable, str(ROOT / "scripts" / "analyze.py"), "--runs", str(runs), "--eval",
+                          str(evald), "--out", str(out), "--summary", str(summary)],
+                         capture_output=True, text=True, encoding="utf-8", cwd=ROOT,
+                         env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"})
+    assert res.returncode == 0, res.stderr[-3000:]
+    return {"runs": runs, "eval": evald, "out": out, "summary": summary, "stdout": res.stdout}
+
+
+def test_outputs_created(fake):
+    expected = ["fig_learning_curves.png", "fig_main_bars.png", "tab_main.md", "fig_reward_ablation.png",
+                "fig_hparams.png", "tab_lobby_variants.md", "fig_line_by_augment.png", "fig_tier_pattern.png",
+                "fig_free_reroll_line.png", "fig_dmg_by_items.png", "fig_commit_round.png",
+                "fig_lossstreak_by_early_power.png", "fig_level_timeline.png", "fig_decision_time_conditioning.png",
+                "tab_decision_time.md", "tab_env_iterations.md", "fig_ppo_entropy.png", "tab_ppo_entropy.md"]
+    for name in expected:
+        p = fake["out"] / name
+        assert p.exists() and p.stat().st_size > 0, name
+    text = fake["summary"].read_text(encoding="utf-8")
+    for head in ["## 메인 결과", "## 보상 비교", "## 추가 1. 결정 시점", "## 추가 2. 환경 반복", "## 추가 3. PPO 엔트로피",
+                 "## 판정 초안"]:
+        assert head in text, head
+
+
+def test_run_selection_uses_config(fake):
+    A = an.Analyzer(fake["runs"], fake["eval"], fake["out"], fake["summary"])
+    assert "main_ppo_s1_ranker" not in set(A.runs.run)  # 학습 미완료
+    assert "pilot3_ppo" not in set(A.runs.run)  # 그룹 접두어 없음
+    assert set(A.select("dqn").run) == {"main_dqn_s0_ranker", "main_dqn_s1_ranker"}
+    assert set(A.select("ppo", vary="ent_coef").run) == {"main_ppo_s0_ranker", "hp-min_ppo_s0_ent0.05"}
+    assert set(A.select("dqn", lobby="random").run) == {"lobby-gen_dqn_s0_random"}
+
+
+def test_main_table_ci_is_seed_mean(fake):
+    """DQN(시드 2개)의 평균 등수 = 시드별 평균의 mean_ci, PPO(시드 1개)는 판 단위 CI."""
+    per_seed = [pd.read_csv(fake["eval"] / f"main_dqn_s{s}_ranker.csv").placement.mean() for s in (0, 1)]
+    m, h = mean_ci(per_seed)
+    ppo = pd.read_csv(fake["eval"] / "main_ppo_s0_ranker.csv").placement
+    pm, ph = mean_ci(ppo)
+    tab = (fake["out"] / "tab_main.md").read_text(encoding="utf-8")
+    assert f"| DQN | 2 run / 240판 | {m:.3f} ± {h:.3f} |" in tab
+    assert f"| PPO | 1 run / 120판 | {pm:.3f} ± {ph:.3f} |" in tab
+
+
+def test_ci_table_units():
+    df = pd.DataFrame({"run": ["a"] * 4 + ["b"] * 4, "game": [0, 0, 1, 1] * 2,
+                       "k": [0] * 8, "v": [1.0, 3.0, 5.0, 5.0, 2.0, 2.0, 4.0, 6.0]})
+    seed = an.ci_table(df, "k", "v", "seed").loc[0]
+    assert (seed["mean"], seed["half"]) == pytest.approx(mean_ci([3.5, 3.5]))
+    game = an.ci_table(df, "k", "v", "game").loc[0]  # 판별 평균 2, 5, 2, 5
+    assert (game["mean"], game["half"]) == pytest.approx(mean_ci([2.0, 5.0, 2.0, 5.0]))
+    assert game["n_games"] == 4
+
+
+def test_event_study_did():
+    """획득 직후부터만 리롤로 바꾸는 판 → 획득 전 초과분 0, 이중차분 1 (미획득 판은 리롤 안 함)."""
+    rows = []
+    for g in range(50):
+        acq = g < 25
+        for pos in range(8):
+            rows.append({"run": "r", "game": g, "stage": 2 + pos // 4, "round": pos % 4 + 1, "pos": pos,
+                         "has_helper": acq and pos >= 4, "is_reroll": float(acq and pos >= 4)})
+    a = an.event_study(pd.DataFrame(rows), "has_helper")
+    s = an.event_summary(a, "game")
+    assert s["n_games"] == 25
+    assert s["before"]["excess"]["mean"] == pytest.approx(0.0)
+    assert s["jump"]["mean"] == pytest.approx(1.0)
+    assert "역인과 아님" in an.judge_event(s)
+
+
+def test_compare_wording():
+    a = pd.Series({"mean": 0.5, "half": 0.1, "n_units": 5})
+    b = pd.Series({"mean": 0.45, "half": 0.1, "n_units": 5})
+    c = pd.Series({"mean": 0.1, "half": 0.05, "n_units": 5})
+    assert "뚜렷하지 않다" in an.compare(a, b, "A", "B", pct=True)
+    assert "A 쪽이 더 높다" in an.compare(a, c, "A", "C", pct=True)
