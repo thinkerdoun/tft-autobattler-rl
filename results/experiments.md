@@ -1,6 +1,6 @@
 # 본 실험 (Task 11): 실행 기록과 요약
 
-- 실행일 2026-12-05. 코드 커밋 06521f1(환경은 보드 파워 v3, c178099와 같음). 이 Task 동안 `src/`·`train.py`·`evaluate.py`는 바꾸지 않았다. Windows 11 / 논리 코어 16 / RTX 4060.
+- 실행일 2026-12-05. 코드 커밋 06521f1(환경은 보드 파워 v3, c178099와 같음). 이 Task 동안 `src/`·`train.py`·`evaluate.py`는 바꾸지 않았다. 실행 중(02:29–02:48)에 다른 작업이 같은 작업 공간에 커밋 6개(e03fb8a–18141aa)를 더했다. 이 커밋들은 새 파일만 추가했고(`src/tftrl/replay.py`, `scripts/analyze.py`·`record_game.py`·`eval_contention.py`, `viewer/`, 문서), 학습·평가가 쓰는 기존 코드는 바꾸지 않았다. Windows 11 / 논리 코어 16 / RTX 4060.
 - 모든 run: `--total-steps 4000000 --n-envs 8`, 기본 로비 = Task 11b DEFAULT_LOBBY(`reroll, reroll, fourcost, fourcost, highvalue, fasthv, fasthv`, 8명 평균 4.5등). 기본 하이퍼파라미터: DQN lr 1e-4·eps_decay_frac 0.3, PPO lr 3e-4·ent_coef 0.01.
 - 실행기: `scripts/run_experiments.ps1`. 그룹 목록을 하나의 큐로 만들어 최대 4개를 동시에 돌린다(`-Group main,reward,lobby-gen,hp-min,hp-extra -Parallel 4`). 평가는 `-Mode eval`(그룹별), 봇 기준선은 `-Group bots -Mode eval`. 이미 `model.pt`/평가 csv가 있으면 건너뛰고, 실패한 작업은 1회 자동 재시도한다. 작업별 시각·종료 코드는 `runs/exp_logs/jobs.csv`에 남는다(커밋하지 않음).
 - 평가: `evaluate.py --games 1000 --seed 12345`(판 seed 12345–13344, greedy). 파일 이름: 기본 로비 `results/eval/<run>.csv`, 로비 변형 `results/eval/<run>__<lobby>.csv`(lobby = reroll, fourcost, fasthv, random), 봇 `results/eval/bot_<name>.csv`, 각각 `_decisions.csv` 동반.
