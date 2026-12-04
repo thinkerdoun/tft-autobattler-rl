@@ -3,9 +3,10 @@ import numpy as np
 from tftrl.actions import Phase, action_mask, decode_round
 from tftrl.augments import AUGMENT_BY_NAME, scaled
 from tftrl.bots import (
-    DEFAULT_LOBBY, LOBBIES, FourCostBot, HighValueBot, RandomBot, RerollBot, carry_dmg, in_danger, make_bots,
-    sample_random_lobby,
+    DEFAULT_LOBBY, LOBBIES, FastHighValueBot, FourCostBot, HighValueBot, RandomBot, RerollBot, carry_dmg, in_danger,
+    make_bots, sample_random_lobby,
 )
+from tftrl.lobby import Lobby
 from tftrl.items import Component, Item
 from tftrl.player import PlayerState
 
@@ -22,11 +23,12 @@ def _offers(*names, tier=1):
 
 
 def test_lobby_definitions():
-    assert DEFAULT_LOBBY == ["reroll", "reroll", "fourcost", "fourcost", "highvalue", "highvalue", "random"]
+    assert DEFAULT_LOBBY == ["reroll", "reroll", "fourcost", "fourcost", "highvalue", "fasthv", "fasthv"]
     assert LOBBIES["random"] is None and LOBBIES["reroll"] == ["reroll"] * 6 + ["random"]
+    assert LOBBIES["fasthv"] == ["fasthv"] * 6 + ["random"]
     assert all(len(v) == 7 for v in LOBBIES.values() if v is not None)
-    assert [type(b) for b in make_bots(["reroll", "fourcost", "highvalue", "random"])] == [
-        RerollBot, FourCostBot, HighValueBot, RandomBot]
+    assert [type(b) for b in make_bots(["reroll", "fourcost", "highvalue", "fasthv", "random"])] == [
+        RerollBot, FourCostBot, HighValueBot, FastHighValueBot, RandomBot]
 
 
 def test_sample_random_lobby():
@@ -36,6 +38,7 @@ def test_sample_random_lobby():
     frac_random = np.mean(["random" in lb for lb in lobbies])
     assert 0.35 < frac_random < 0.65
     assert len({tuple(lb) for lb in lobbies}) > 20
+    assert {n for lb in lobbies for n in lb} == {"reroll", "fourcost", "highvalue", "fasthv", "random"}
 
 
 def test_carry_dmg():
@@ -112,3 +115,40 @@ def test_random_bot_uses_mask():
     p = PlayerState(pid=0); p.components = [Component.AD, Component.DEF]
     m = action_mask(Phase.CRAFT, p, {})
     assert all(m[RandomBot().act(Phase.CRAFT, p, {}, m, np.random.default_rng(s))] for s in range(50))
+
+
+def test_fasthv_rules():
+    p = PlayerState(pid=0); p.level, p.gold = 3, 30
+    ra = _round(FastHighValueBot(), p, 2, 1); assert ra.level_up and ra.roll_mode == 0 and ra.line // 2 == 0
+    assert not ra.loss_mode
+    p.level = 7; ra = _round(FastHighValueBot(), p, 3, 5); assert not ra.level_up and ra.line // 2 == 1
+    ra = _round(FastHighValueBot(), p, 4, 1); assert ra.level_up and ra.roll_mode == 0 and ra.line // 2 == 1
+    p.level = 8; ra = _round(FastHighValueBot(), p, 4, 5); assert ra.level_up and ra.roll_mode == 0
+    ra = _round(FastHighValueBot(), p, 4, 7); assert ra.roll_mode == 2 and ra.line // 2 == 2
+    p.level = 9; ra = _round(FastHighValueBot(), p, 6, 1); assert not ra.level_up and ra.roll_mode == 3
+    ctx = _offers("리롤 뭉치", "강화", "패배의 미학")
+    assert FastHighValueBot().act(Phase.AUGMENT, p, ctx, action_mask(Phase.AUGMENT, p, ctx), RNG) == 2
+
+
+class _CheckedFastHV(FastHighValueBot):
+    """마스크 밖 행동이 없는지 확인하고 4-1 전투 레벨(4-1 이후 첫 결정 시점 레벨)을 기록."""
+    def __init__(self, log):
+        super().__init__()
+        self.log = log
+
+    def act(self, phase, p, ctx, mask, rng):
+        a = super().act(phase, p, ctx, mask, rng)
+        assert mask[a]
+        if (ctx["stage"], ctx["round"]) > (4, 1) and "lvl41" not in self.log:
+            self.log["lvl41"] = p.level
+        return a
+
+
+def test_fasthv_masked_and_level8_at_4_1():
+    reached = 0
+    for g in range(100):
+        log = {}
+        lob = Lobby([_CheckedFastHV(log)] + make_bots(DEFAULT_LOBBY), np.random.default_rng([7, g]))
+        lob.run_to_end()
+        reached += log.get("lvl41", 0) >= 8
+    assert reached >= 40

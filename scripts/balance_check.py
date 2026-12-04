@@ -1,4 +1,7 @@
-"""밸런스 검증 (spec §6, plan Task 6): 8명 전원 봇 대전 → results/balance_report.md.
+"""밸런스 검증 (spec §6·§10.0, plan Task 6·11b): 8명 전원 봇 대전 → results/balance_report.md.
+
+2차(Task 11b, 메타 반영): 로비 = 에이전트 자리(0번)에 라인 봇 4종을 판마다 번갈아 + 기본 로비 7명(bots.DEFAULT_LOBBY).
+게이트 = 라인 봇 4종 평균 등수가 모두 [4.0, 5.0], 최고−최저 ≤ 0.6. 1차 리포트(Task 6)는 커밋 62882e8의 스크립트로 재현.
 
 사용: uv run python scripts/balance_check.py --games 2000 --seed 0 [--win-k 3] [--set NAME=VALUE ...]
 `--set`은 config 상수를 실행 중에만 덮어쓴다(튜닝 탐색용, 예: --set SHOP_DILUTION_ENABLED=False).
@@ -17,16 +20,20 @@ from tftrl import config
 from tftrl.actions import Phase
 from tftrl.augments import AUGMENT_BY_NAME, AUGMENTS, active_augments, scaled
 from tftrl.board import board_power, cc_reduction
-from tftrl.bots import DEFAULT_LOBBY, make_bots
+from tftrl.bots import DEFAULT_LOBBY, LINE_BOT_NAMES, make_bots
 from tftrl.combat import resolve_pvp, win_prob
 from tftrl.items import Item
 from tftrl.lobby import AUGMENT_ROUNDS, SCHEDULE, Lobby
 from tftrl.player import apply_augment
 from tftrl.stats import mean_ci
 
-BALANCE_LOBBY = ["reroll", "reroll", "fourcost", "fourcost", "highvalue", "highvalue", "random", "random"]
-LINE_BOTS = ["reroll", "fourcost", "highvalue"]
-BOT_LABEL = {"reroll": "리롤봇", "fourcost": "4코봇", "highvalue": "고밸류봇", "random": "랜덤봇"}
+LINE_BOTS = list(LINE_BOT_NAMES)  # reroll, fourcost, highvalue, fasthv
+BOT_LABEL = {"reroll": "리롤봇", "fourcost": "4코봇", "highvalue": "고밸류봇", "fasthv": "빠른고밸류봇", "random": "랜덤봇"}
+
+
+def balance_lobby(g: int) -> list[str]:
+    """0번 좌석(에이전트 자리) = 라인 봇 4종을 판마다 번갈아, 나머지 7명 = 기본 로비."""
+    return [LINE_BOTS[g % len(LINE_BOTS)]] + DEFAULT_LOBBY
 REAL_ELIM = {8: (5, 1), 5: (5, 5), 4: (6, 1), 1: (6, 5)}  # 실제 TFT 순위별 탈락(우승 확정) 라운드 중앙값
 STD_CURVE = {(2, 1): 4, (2, 5): 5, (3, 2): 6, (3, 5): 7, (4, 2): 8, (5, 2): 9}
 RATIO_BINS = [(1.0, 1.2), (1.2, 1.5), (1.5, 2.0), (2.0, float("inf"))]
@@ -34,7 +41,8 @@ ROUND_IDX = {(s, r): i for i, (s, r, _) in enumerate(SCHEDULE)}
 END_WINDOW = (ROUND_IDX[(6, 2)], ROUND_IDX[(7, 1)])
 TIER_LABEL = {0: "실버", 1: "골드", 2: "프리즘"}
 ECON_AUGS = ["목돈", "급성장", "이자 확장", "금고", "리롤 뭉치"]  # spec §5.6 성격 "경제"
-GATE = (3.5, 5.5)
+GATE = (4.0, 5.0)
+GATE_SPREAD = 0.6
 CONDITIONS = [
     ("리롤 도우미 + AP 딜템 2", {"aug": "리롤 도우미", "items": [Item.AP_CARRY_ITEM] * 2}, False),
     ("이자 확장 + 재료 0", {"aug": "이자 확장"}, True),
@@ -130,17 +138,17 @@ def build_jobs(args, overrides):
     ks = [args.win_k] + [k for k in (2.0, 3.0, 4.0) if k != args.win_k]
     for k in ks:
         for g in range(n):
-            jobs.append((("main", k), args.seed, g, BALANCE_LOBBY, k, {}, (), True, overrides))
-    line_seats = [i for i, nm in enumerate(BALANCE_LOBBY) if nm != "random"]
+            jobs.append((("main", k), args.seed, g, balance_lobby(g), k, {}, (), True, overrides))
+    n_seats = len(balance_lobby(0))
     for aug in AUGMENTS:
         for g in range(m):
-            seat = line_seats[g % len(line_seats)]
-            jobs.append((("aug", aug.name, seat), args.seed, g, BALANCE_LOBBY, args.win_k,
+            seat = g % n_seats
+            jobs.append((("aug", aug.name, seat), args.seed, g, balance_lobby(g // n_seats), args.win_k,
                          {seat: {"aug": aug.name}}, (), False, overrides))
     for tier in (0, 1, 2):
         for g in range(m):
-            seat = line_seats[g % len(line_seats)]
-            jobs.append((("tier", tier, seat), args.seed, g, BALANCE_LOBBY, args.win_k,
+            seat = g % n_seats
+            jobs.append((("tier", tier, seat), args.seed, g, balance_lobby(g // n_seats), args.win_k,
                          {seat: {"tier": tier}}, (), False, overrides))
     for ci, (_, forced, no_items) in enumerate(CONDITIONS):
         for bot in LINE_BOTS:
@@ -163,6 +171,7 @@ def ci_str(vals) -> str:
 
 def main_stats(results):
     by_bot = defaultdict(list)
+    by_seat0 = defaultdict(list)
     by_place = defaultdict(list)
     ends, times = [], []
     levels = defaultdict(list)
@@ -171,6 +180,8 @@ def main_stats(results):
         names = r["names"]
         for pid, place in r["placements"].items():
             by_bot[names[pid]].append(place)
+            if pid == 0:
+                by_seat0[names[pid]].append(place)
             by_place[place].append(ROUND_IDX[r["elim"][pid]])
         ends.append(ROUND_IDX[r["end"]])
         times.append(r["time"])
@@ -181,7 +192,7 @@ def main_stats(results):
     ends = np.array(ends)
     in_window = float(np.mean((ends >= END_WINDOW[0]) & (ends <= END_WINDOW[1])))
     med = {pl: int(np.percentile(v, 50, method="lower")) for pl, v in by_place.items()}
-    return {"by_bot": by_bot, "med": med, "in_window": in_window, "ends": ends, "times": times,
+    return {"by_bot": by_bot, "by_seat0": by_seat0, "med": med, "in_window": in_window, "ends": ends, "times": times,
             "levels": levels, "fights": fights}
 
 
@@ -191,10 +202,10 @@ def report(args, overrides, grouped, wall, plain_ms):
     m0 = ms[k0]
     L = []
     w = L.append
-    w("# 밸런스 검증 리포트 (spec §6, plan Task 6)\n")
+    w("# 밸런스 검증 리포트 — 2차, 메타 반영 (spec §6·§10.0, plan Task 11b)\n")
     w(f"- 명령: `uv run python scripts/balance_check.py --games {args.games} --seed {args.seed} --win-k {k0:g}"
       + "".join(f" --set {n}={v!r}" for n, v in overrides.items()) + "`")
-    w(f"- 로비: {BALANCE_LOBBY} (봇 파워 노이즈 없음)")
+    w(f"- 로비: 0번 좌석 = {LINE_BOTS}를 판마다 번갈아 + 기본 로비 {DEFAULT_LOBBY} (봇 파워 노이즈 없음)")
     w(f"- 전체 실행 시간 {wall:.0f}s (병렬 {args.workers} 프로세스)\n")
     w("## 현재 수치 설정\n")
     for name in ["COST_POWER", "STAR_MULT", "REROLL_3STAR_BONUS", "FIT_BONUS", "SYNERGY_PER_UNIT", "SYNERGY_CAP",
@@ -204,21 +215,26 @@ def report(args, overrides, grouped, wall, plain_ms):
     w("")
 
     # 1
-    w(f"## 1. 봇 유형별 평균 등수 ± 95% CI (k={k0:g}, {args.games}판, 유형당 {2 * args.games}표본)\n")
-    w("| 봇 | 평균 등수 | 게이트 [3.5, 5.5] |")
-    w("|---|---|---|")
+    w(f"## 1. 봇 유형별 평균 등수 ± 95% CI (k={k0:g}, {args.games}판)\n")
+    w(f"| 봇 | 전체 좌석 평균 등수 (표본) | 게이트 [{GATE[0]:g}, {GATE[1]:g}] | 0번 좌석만 (표본) |")
+    w("|---|---|---|---|")
     gate_ok = True
-    for bot in LINE_BOTS + ["random"]:
+    means = {}
+    for bot in LINE_BOTS:
         m, h = mean_ci(m0["by_bot"][bot])
+        means[bot] = m
         ok = GATE[0] <= m <= GATE[1]
-        if bot != "random":
-            gate_ok &= ok
-        w(f"| {BOT_LABEL[bot]} | {m:.2f} ± {h:.2f} | {'—' if bot == 'random' else ('통과' if ok else '미달')} |")
-    w(f"\n**게이트: {'통과' if gate_ok else '미달'}**\n")
+        gate_ok &= ok
+        w(f"| {BOT_LABEL[bot]} | {m:.2f} ± {h:.2f} ({len(m0['by_bot'][bot])}) | {'통과' if ok else '미달'} | "
+          f"{ci_str(m0['by_seat0'][bot])} ({len(m0['by_seat0'][bot])}) |")
+    spread = max(means.values()) - min(means.values())
+    gate_ok &= spread <= GATE_SPREAD
+    w(f"\n최고−최저 = {spread:.2f} (기준 ≤ {GATE_SPREAD:g})\n")
+    w(f"**게이트: {'통과' if gate_ok else '미달'}**\n")
 
     # 2
     m = max(1, args.games // 4)
-    w(f"## 2. 증강 강제 시 평균 등수 (강제 대상 = 라인 봇 좌석 6개를 돌아가며, 조건당 {m}판)\n")
+    w(f"## 2. 증강 강제 시 평균 등수 (강제 대상 = 8개 좌석을 돌아가며, 조건당 {m}판)\n")
     base_m, base_h = mean_ci([x for b in LINE_BOTS for x in m0["by_bot"][b]])
     w(f"기준선(강제 없음, 라인 봇 전체): {base_m:.2f} ± {base_h:.2f}\n")
     w("### 2a. 증강별 (2-1에 골드 등급으로 강제, 3-2·4-2는 평소대로)\n")
@@ -275,7 +291,7 @@ def report(args, overrides, grouped, wall, plain_ms):
     w("| 봇 | " + " | ".join(f"{s}-{r}" for s, r in STD_CURVE) + " |")
     w("|---|" + "---|" * len(STD_CURVE))
     w("| 표준 곡선 | " + " | ".join(f"L{v}" for v in STD_CURVE.values()) + " |")
-    for bot in LINE_BOTS + ["random"]:
+    for bot in LINE_BOTS:
         w(f"| {BOT_LABEL[bot]} | " + " | ".join(
             f"{np.mean(m0['levels'][(bot, sr)]):.2f}" if m0["levels"][(bot, sr)] else "—" for sr in STD_CURVE) + " |")
     w("")
@@ -303,13 +319,13 @@ def report(args, overrides, grouped, wall, plain_ms):
 
     # k 민감도
     w("## k 민감도 (항목 1·4를 k = 2, 3, 4로)\n")
-    w("| k | " + " | ".join(BOT_LABEL[b] for b in LINE_BOTS + ["random"])
+    w("| k | " + " | ".join(BOT_LABEL[b] for b in LINE_BOTS)
       + " | 8등 | 5등 | 4등 | 우승 확정 | 6-2~7-1 종료 |")
-    w("|---|" + "---|" * 9)
+    w("|---|" + "---|" * (len(LINE_BOTS) + 5))
     for k, s in ms.items():
-        w(f"| {k:g} | " + " | ".join(ci_str(s["by_bot"][b]) for b in LINE_BOTS + ["random"]) + " | "
+        w(f"| {k:g} | " + " | ".join(ci_str(s["by_bot"][b]) for b in LINE_BOTS) + " | "
           + " | ".join(fmt_sr(s["med"][p]) for p in (8, 5, 4, 1)) + f" | {s['in_window']:.0%} |")
-    w("| 실제 |  |  |  |  | 5-1 | 5-5 | 6-1 | 6-5 |  |")
+    w("| 실제 | " + " | " * len(LINE_BOTS) + "5-1 | 5-5 | 6-1 | 6-5 |  |")
     w("")
     return "\n".join(L), gate_ok
 
@@ -321,7 +337,7 @@ def plain_timing(seed: int, win_k: float) -> float:
     """계측 없는 Lobby를 이 프로세스에서 순차 실행한 한 판 평균 시간 (ms)."""
     t0 = time.perf_counter()
     for g in range(PLAIN_TIMING_GAMES):
-        Lobby(make_bots(BALANCE_LOBBY), np.random.default_rng([seed, g]), win_k=win_k).run_to_end()
+        Lobby(make_bots(balance_lobby(g)), np.random.default_rng([seed, g]), win_k=win_k).run_to_end()
     return (time.perf_counter() - t0) / PLAIN_TIMING_GAMES * 1000
 
 

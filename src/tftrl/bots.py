@@ -134,14 +134,46 @@ class HighValueBot(_LineBot):
         return ROLL_0 if p.level >= config.MAX_LEVEL else ROLL_NONE
 
 
-BOT_TYPES = {"reroll": RerollBot, "fourcost": FourCostBot, "highvalue": HighValueBot, "random": RandomBot}
-LINE_BOT_NAMES = ["reroll", "fourcost", "highvalue"]
-DEFAULT_LOBBY = ["reroll", "reroll", "fourcost", "fourcost", "highvalue", "highvalue", "random"]
+class FastHighValueBot(_LineBot):
+    """메타 반영 봇 (spec §10.0): 1차 파일럿 PPO 정책(runs/pilot_eval/ppo_3m*, 1000판)의 행동 통계를 옮긴 규칙.
+    - 라인: 스테이지 ≤2 리롤 라인, 3-1~4-6 4코 라인, 4-7부터 고밸류 라인 (PPO: 고밸류 선택 4-6 24% → 4-7 50% → 5-1 87%).
+    - 레벨: 2-1 L4, 2-5 L5, 3-2 L6, 3-5 L7, 4-1 L8, 4-5 L9 (PPO: 4-1 L8 45%, 5-1 평균 8.93).
+    - 리롤: 4-6까지 안 함(이자 유지), 4-7~5단계 20까지, 6단계부터 전부 (PPO: 4-7 이후 20↑ 43–67%, 6단계 이후 전부 증가).
+    - 연패 운영 안 함(PPO 0%). 증강은 PPO 선택 빈도 순 고정 우선순위. 캐리 유형은 공통 규칙(carry_dmg)."""
+    kind = 2
+    level_plan = {(2, 1): 4, (2, 5): 5, (3, 2): 6, (3, 5): 7, (4, 1): 8, (4, 5): 9}
+    AUG_PRIORITY = ["패배의 미학", "목돈", "강화", "약화", "큰 그림", "급성장", "상징", "금고", "전리품", "황금 아이템",
+                    "완성품", "이자 확장", "재료 꾸러미", "리롤 뭉치", "리롤 도우미"]
+
+    def _augment(self, offers: list[Augment]) -> int:
+        return min(range(len(offers)), key=lambda i: self.AUG_PRIORITY.index(offers[i].name))
+
+    def _base_roll(self, p, stage, rnd, danger):
+        if (stage, rnd) < (4, 7):
+            return ROLL_NONE
+        return ROLL_20 if stage <= 5 else ROLL_0
+
+    def _round(self, p, stage, rnd, dmg, mask):
+        danger = in_danger(p, stage)
+        level_up = p.level < min(self._target(stage, rnd, danger), config.MAX_LEVEL)
+        roll = self._base_roll(p, stage, rnd, danger)
+        if danger and roll != ROLL_0:
+            roll = ROLL_20
+        kind = 0 if stage <= 2 else 1 if (stage, rnd) < (4, 7) else 2
+        return encode_round(RoundAction(level_up, roll, kind * 2 + dmg, False))
+
+
+BOT_TYPES = {"reroll": RerollBot, "fourcost": FourCostBot, "highvalue": HighValueBot, "fasthv": FastHighValueBot,
+             "random": RandomBot}
+LINE_BOT_NAMES = ["reroll", "fourcost", "highvalue", "fasthv"]
+# 2차 기본 로비 (spec §10.0): 랜덤봇 제외, 지배 전략(fasthv)을 두 명이 쓰는 메타
+DEFAULT_LOBBY = ["reroll", "reroll", "fourcost", "fourcost", "highvalue", "fasthv", "fasthv"]
 LOBBIES: dict[str, list[str] | None] = {
     "default": DEFAULT_LOBBY,
     "reroll": ["reroll"] * 6 + ["random"],
     "fourcost": ["fourcost"] * 6 + ["random"],
     "highvalue": ["highvalue"] * 6 + ["random"],
+    "fasthv": ["fasthv"] * 6 + ["random"],
     "random": None,  # 매 판 sample_random_lobby
 }
 
@@ -151,7 +183,7 @@ def make_bots(names: list[str]) -> list:
 
 
 def sample_random_lobby(rng: np.random.Generator) -> list[str]:
-    """7자리를 라인 봇 3종에서 균등 추출하고, 50% 확률로 1자리를 랜덤봇으로 바꾼다."""
+    """7자리를 라인 봇 4종(LINE_BOT_NAMES)에서 균등 추출하고, 50% 확률로 1자리를 랜덤봇으로 바꾼다."""
     names = [LINE_BOT_NAMES[int(i)] for i in rng.integers(0, len(LINE_BOT_NAMES), size=7)]
     if rng.random() < 0.5:
         names[int(rng.integers(0, 7))] = "random"
