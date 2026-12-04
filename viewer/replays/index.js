@@ -10,9 +10,9 @@ window.REPLAY_INDEX = [
   "desc": "models/main_dqn_ranker_seed1.pt, 시드 20070. 6연승 중 3-6·3-7에 연패 운영을 골라 연승을 끊고 3연패하며 84골드까지 모은 뒤 4-3에 4코-AD로 롤다운. 2위."
  },
  {
-  "file": "c_dqn_reroll.js",
-  "title": "(c) 본실험 DQN · 리롤 덱 → 4-6 피벗 (2위)",
-  "desc": "models/main_dqn_ranker_seed1.pt, 시드 20172. 이 모델은 리롤 도우미를 고르지 않음(시드 20000–20119: 제시 79회, 선택 0회). 대신 1-4~4-3 대부분 리롤-AD를 유지한 판: 2-1에 리롤 도우미 대신 상징, 4-6에 24회 리롤로 4코-AD 피벗, 3-7·4-7·5-7·6-5·6-6 연패 운영. 2위."
+  "file": "c_dqn_s3_reroll_helper.js",
+  "title": "(c) 본실험 DQN seed3 · 리롤 도우미 → 리롤-AP 3성 2개 (1위)",
+  "desc": "models/main_dqn_ranker_seed3.pt, 시드 20008. 1-2~2-1 고밸류 라인이다가 2-1에 리롤 도우미(이자 확장·강화와 함께 제시)를 고르자마자 리롤-AP로 전환. Lv5로 스테이지 3 슬로우롤해 3-7에 첫 3성(2코 AP 딜러), 4-1 19회 리롤, 4-5 리롤로 두 번째 3성, 8연승. 1위."
  },
  {
   "file": "d_ppo_contrast.js",

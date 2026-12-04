@@ -21,10 +21,10 @@ uv run python scripts/record_game.py --policy bot:fasthv --seed 7 --out viewer/r
 |---|---|---|---|---|
 | `a_dqn_top.js` | `models/main_dqn_ranker_seed1.pt` | 20012 | 1위 | 2-1부터 4코-AP 고정, 3-2 롤다운 후 13연승, 4-5에 27회 리롤 |
 | `b_dqn_loss_streak.js` | 〃 | 20070 | 2위 | 6연승 중 3-6·3-7 연패 운영으로 연승을 끊고 84골드 모아 4-3 롤다운 |
-| `c_dqn_reroll.js` | 〃 | 20172 | 2위 | 리롤-AD 유지(2-1 리롤 도우미 대신 상징), 4-6에 24회 리롤로 4코-AD 피벗 |
+| `c_dqn_s3_reroll_helper.js` | `models/main_dqn_ranker_seed3.pt` | 20008 | 1위 | 2-1 리롤 도우미 선택 직후 고밸류 → 리롤-AP 전환, 3-7 첫 3성, 4-1 19회 리롤, 4-5 리롤로 두 번째 3성, 8연승 |
 | `d_ppo_contrast.js` | `models/main_ppo_ranker_seed1.pt` | 20021 | 1위 | 비교용 PPO: 4코-AP 9연승 |
 
-이 DQN은 리롤 도우미를 고르지 않는다(시드 20000–20119에서 제시 79회, 선택 0회). 그래서 (c)는 리롤 덱을 가장 오래 유지한 판으로 골랐다.
+(a)(b)의 seed1 DQN은 리롤 도우미를 고르지 않는다(시드 20000–20119에서 제시 79회, 선택 0회). 그래서 (c)는 리롤 도우미를 고르는 seed3 모델(`runs/main_dqn_s3_ranker/model.pt` 복사본)로 기록했다. 이 모델은 시드 20000–20059 60판 중 28판에서 리롤 도우미를 골랐다.
 PPO는 시드 20000–20059 60판 모두 4코-AP로 끝났고, 스테이지 2 이후 연패 운영이나 리롤 도우미 선택이 한 번도 없었다.
 
 ## 화면
