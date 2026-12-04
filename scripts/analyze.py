@@ -9,6 +9,7 @@
 - 평가 CSV: 기본 로비 `<eval>/<run>.csv`, 로비 변형 `<eval>/<run>__<lobby>.csv`, 봇 `<eval>/bot_<name>.csv`,
   결정 로그는 같은 이름 + `_decisions.csv` (열 정의는 scripts/evaluate.py docstring).
 - 경합 기록(있으면): `<eval>/<run>__contention.csv`, `<eval>/bot_<name>__contention.csv` (scripts/eval_contention.py).
+  기본 로비가 아닌 기록은 `<eval>/<run>__<lobby>__contention.csv` (예: `__random__contention.csv`).
 - 증강 제시 기록(있으면): `<eval>/<run>__augments.csv`, `<eval>/bot_<name>__augments.csv` (scripts/eval_augments.py).
 - 요약 파일에 `<!-- 수동 해석 시작 -->` ~ `<!-- 수동 해석 끝 -->` 블록이 있으면 다시 생성해도 맨 위에 보존한다.
 
@@ -1036,22 +1037,29 @@ def fig_decision_time_conditioning(A: Analyzer, agents: list[Ent]) -> dict:
 CONT_CPS = [("32", "3-2"), ("41", "4-1"), ("51", "5-1")]
 
 
-def contention_frame(A: Analyzer, e: Ent) -> pd.DataFrame:
-    """run별 경합 기록 → 긴 표(run, game, cp, chosen, others, less). 출처: <eval>/<run>__contention.csv
-    (scripts/eval_contention.py, 같은 판 집합) 또는 평가 CSV 자체의 others_line_* 열(3차 파일럿 래퍼 형식)."""
+def contention_path(A: Analyzer, run: str, is_bot: bool, lobby: str = "default") -> Path:
+    """경합 기록 파일: 기본 로비 <run>__contention.csv, 그 밖의 로비 <run>__<lobby>__contention.csv (봇은 bot_ 접두어)."""
+    stem = f"bot_{run}" if is_bot else run
+    return A.eval_dir / (f"{stem}__contention.csv" if lobby == "default" else f"{stem}__{lobby}__contention.csv")
+
+
+def contention_frame(A: Analyzer, e: Ent, lobby: str = "default") -> pd.DataFrame:
+    """run별 경합 기록 → 긴 표(run, game, cp, chosen, others, less, ap_more, kind, kc0..kc2). 출처: contention_path
+    (scripts/eval_contention.py, 같은 판 집합) 또는 평가 CSV 자체의 others_line_* 열(3차 파일럿 래퍼 형식).
+    kind = 고른 라인 종류(0 리롤, 1 4코, 2 고밸류), kc<k> = 종류 k의 다른 생존자 수(AD+AP)."""
     frames = []
     for run in e.runs:
-        p = A.eval_dir / (f"bot_{run}__contention.csv" if e.is_bot else f"{run}__contention.csv")
+        p = contention_path(A, run, e.is_bot, lobby)
         g = A.read(p)
-        base = e.games[e.games.run == run]
-        if g is not None:
+        base = e.games[e.games.run == run] if len(e.games) else pd.DataFrame(columns=["game", "placement"])
+        if g is not None and len(base):
             chk = g.merge(base[["game", "placement"]], on="game", suffixes=("", "_eval"))
             bad = int((chk.placement != chk.placement_eval).sum())
             if bad:
                 A.log(f"{p.name}: 평가 CSV와 등수가 다른 판 {bad}개 (판 집합·정책 확인 필요)")
-        elif any(f"others_line_{cp}" in base.columns for cp, _ in CONT_CPS):
+        elif g is None and any(f"others_line_{cp}" in base.columns for cp, _ in CONT_CPS):
             g = base
-        else:
+        elif g is None:
             continue
         for cp, label in CONT_CPS:
             oc, cc = f"others_line_{cp}", f"chosen_line_{cp}"
@@ -1067,7 +1075,8 @@ def contention_frame(A: Analyzer, e: Ent) -> pd.DataFrame:
             frames.append(pd.DataFrame({"run": run, "game": x.game.to_numpy(), "cp": label,
                                         "chosen": [c[i] for c, i in zip(cnt, ch)],
                                         "others": [(sum(c) - c[i]) / 5 for c, i in zip(cnt, ch)], "less": less,
-                                        "ap_more": ap_more}))
+                                        "ap_more": ap_more, "kind": [i // 2 for i in ch],
+                                        **{f"kc{k}": [c[2 * k] + c[2 * k + 1] for c in cnt] for k in range(3)}}))
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
@@ -1142,6 +1151,149 @@ def fig_contention(A: Analyzer, agents: list[Ent], bots: list[Ent]) -> None:
     body.append("- 기본 로비는 봇 구성이 고정이라 경합이 판마다 크게 달라지지 않는다. 고른 라인의 경합이 낮은 것은 "
                 "고정 전략(예: 봇이 덜 쓰는 캐리 유형)의 결과일 수도 있으므로, 라인 다양성이 있는 정책에서만 적응의 근거로 읽는다.")
     A.section("결정 시점 라인 경합 (fig_contention.png, tab_contention.md)", tab + "\n" + "\n".join(body))
+
+
+# ------------------------------------------------------------------ 추가 6. 랜덤 로비 라인 종류 경합
+KIND_BINS = ["0–1", "2", "3", "4+"]
+KIND_CPS = ["3-2", "5-1"]
+
+
+def kind_long(f: pd.DataFrame) -> pd.DataFrame:
+    """결정 1개 → 라인 종류 3행: (run, game, cp, k, n = 종류 k의 다른 생존자 수, picked = 그 종류를 골랐나)."""
+    parts = [f.assign(k=k, n=f[f"kc{k}"], picked=(f.kind == k).astype(float)) for k in range(3)]
+    out = pd.concat(parts, ignore_index=True)[["run", "game", "cp", "k", "n", "picked"]]
+    out["bin"] = pd.cut(out.n, [-1, 1, 2, 3, 99], labels=KIND_BINS)
+    return out
+
+
+def within_kind_slope(d: pd.DataFrame) -> float:
+    """라인 종류 고정효과를 둔 선형 기울기 = 같은 종류의 다른 생존자가 1명 늘 때 그 종류를 고를 확률의 변화.
+    종류마다 평균을 빼므로 '원래 많이 고르는 종류'의 차이는 기울기에 들어가지 않는다."""
+    x = d.n - d.groupby("k").n.transform("mean")
+    y = d.picked - d.groupby("k").picked.transform("mean")
+    den = float((x * x).sum())
+    return float((x * y).sum()) / den if den > 0 else np.nan
+
+
+def slope_boot_ci(d: pd.DataFrame, n_boot: int = 1000, seed: int = 0) -> tuple[float, float]:
+    """한 run·한 시점의 within_kind_slope에 대한 판 단위 부트스트랩 95% 구간(판을 복원 추출, 판 안의 종류 3행은 함께).
+    종류별 합으로 기울기를 쓰면 가중치 행렬 곱 한 번으로 계산된다:
+    기울기 = Σ_k (Sxy_k − Sx_k·Sy_k/N) / Σ_k (Sxx_k − Sx_k²/N)."""
+    n = d.pivot_table(index="game", columns="k", values="n").dropna()
+    y = d.pivot_table(index="game", columns="k", values="picked").reindex(n.index)
+    N, Y = n.to_numpy(float), y.to_numpy(float)
+    G = len(N)
+    if G < 20:
+        return np.nan, np.nan
+    rng = np.random.default_rng(seed)
+    W = rng.multinomial(G, np.full(G, 1 / G), size=n_boot).astype(float)  # (B, G) 판별 뽑힌 횟수
+    Sx, Sy, Sxy, Sxx = W @ N, W @ Y, W @ (N * Y), W @ (N * N)
+    num = (Sxy - Sx * Sy / G).sum(axis=1)
+    den = (Sxx - Sx * Sx / G).sum(axis=1)
+    b = np.where(den > 0, num / np.where(den > 0, den, 1), np.nan)
+    return float(np.nanpercentile(b, 2.5)), float(np.nanpercentile(b, 97.5))
+
+
+def fig_kind_contention(A: Analyzer) -> None:
+    lob = "random"
+    ents = []
+    for key, label, color, runs in [("dqn", "DQN (기본 로비 학습)", ALGO_COLOR["dqn"], list(A.select("dqn").run)),
+                                    ("ppo", "PPO (기본 로비 학습)", ALGO_COLOR["ppo"], list(A.select("ppo").run)),
+                                    ("dqn_rand", "DQN (랜덤 로비 학습)", "#0b4fa3",
+                                     list(A.select("dqn", lobby="random").run))]:
+        e = A.ent(key, label, color, runs, lobby=lob) if runs else None
+        if e is not None:
+            ents.append(e)
+    empty = pd.DataFrame(columns=["run", "game", "placement"])
+    ents += [Ent(f"bot_{b}", BOT_KO[b], BOT_COLOR[b], [b], empty, is_bot=True) for b in BOTS if b != "random"]
+    data = [(e, contention_frame(A, e, lob)) for e in ents]
+    data = [(e, kind_long(f)) for e, f in data if len(f)]
+    if not any(not e.is_bot for e, _ in data):
+        return A.skip("fig_kind_contention", "랜덤 로비 경합 기록 없음 (<run>__random__contention.csv)")
+    fig, axes = plt.subplots(len(KIND_CPS), 4, figsize=(18, 4.4 * len(KIND_CPS)), squeeze=False,
+                             gridspec_kw={"width_ratios": [1, 1, 1, 1.25]})
+    rows, seed_rows, body = [], [], []
+    ag = [(e, d) for e, d in data if not e.is_bot]
+    for r, cp in enumerate(KIND_CPS):
+        for kk, kind in enumerate(LINES):
+            ax = axes[r, kk]
+            for j, (e, d) in enumerate(data):
+                sub = d[(d.cp == cp) & (d.k == kk)]
+                t = ci_table(sub, "bin", "picked", e.unit).reindex(KIND_BINS)
+                t = t.where(t.n_games >= 20)
+                off = (j - (len(data) - 1) / 2) * 0.06
+                x = np.arange(len(KIND_BINS)) + off
+                if e.is_bot:  # 봇은 라인이 고정(항상 0% 또는 100%)이라 기울기 패널에만 그린다
+                    continue
+                ax.errorbar(x, 100 * t["mean"], yerr=pct_yerr(100 * t["mean"], 100 * t["half"], True), color=e.color,
+                            marker="o", capsize=3, lw=2, elinewidth=1,
+                            ecolor=matplotlib.colors.to_rgba(e.color, 0.45), label=e.label)
+                for run, g in sub.groupby("run"):  # 시드별 (판 20개 이상 칸)
+                    s = g.groupby("bin", observed=False).picked.agg(["mean", "size"]).reindex(KIND_BINS)
+                    s = s[s["size"] >= 20]
+                    ax.plot([KIND_BINS.index(b) + off for b in s.index], 100 * s["mean"], color=e.color, lw=0.7,
+                            alpha=0.35)
+            ax.set_xticks(range(len(KIND_BINS)), KIND_BINS)
+            ax.set_ylim(-3, 103)
+            ax.set_xlabel(f"{cp} 결정 시점, {LINE_KO[kind]} 종류의 다른 생존자 수 (명)")
+            ax.set_ylabel(f"{LINE_KO[kind]} 종류를 고른 비율 (%)")
+            ax.set_title(f"{cp}: {LINE_KO[kind]} 종류 경합 vs 선택")
+        # 시드별 종류 고정효과 기울기
+        ax = axes[r, 3]
+        for j, (e, d) in enumerate(data):
+            sub = d[d.cp == cp]
+            per = [{"run": run, "game": 0, "slope": within_kind_slope(g)} for run, g in sub.groupby("run")]
+            per = pd.DataFrame(per).dropna()
+            if per.empty:
+                continue
+            if e.is_bot:  # 봇은 run 1개 → 판 단위 부트스트랩 대신 점추정만
+                ax.scatter([j], [100 * per.slope.iloc[0]], color=e.color, marker="s", s=25, zorder=3)
+                rows.append([e.label, cp, 1, f"{100 * per.slope.iloc[0]:+.1f}%p (봇, 고정 라인)", "—"])
+                continue
+            m = ci_scalar(per, "slope", "seed")
+            ax.errorbar([j], [100 * m["mean"]], yerr=[[100 * m["half"]], [100 * m["half"]]], color=e.color, marker="o",
+                        capsize=4, markersize=7, lw=0, elinewidth=2)
+            seed_dots(ax, j, per.slope.tolist(), 0.8, pct=True)
+            n_neg = int((per.slope < 0).sum())
+            rows.append([e.label, cp, len(per), f"{100 * m['mean']:+.1f} ± {100 * m['half']:.1f}%p", f"{n_neg}/{len(per)}"])
+            for p_ in per.itertuples():
+                kinds = []
+                g = sub[sub.run == p_.run]
+                lo_b, hi_b = slope_boot_ci(g)
+                for kk, kind in enumerate(LINES):
+                    gk = g[g.k == kk]
+                    lo, hi = gk[gk.n <= 1].picked, gk[gk.n >= 4].picked
+                    kinds.append(f"{100 * lo.mean():.0f}% → {100 * hi.mean():.0f}%" if len(lo) >= 20 and len(hi) >= 20
+                                 else f"{100 * gk.picked.mean():.0f}% (칸 부족)")
+                sig = "" if np.isnan(lo_b) else " *" if hi_b < 0 or lo_b > 0 else ""
+                seed_rows.append([e.label, cp, p_.run, f"{100 * p_.slope:+.1f}%p [{100 * lo_b:+.1f}, {100 * hi_b:+.1f}]{sig}"]
+                                 + kinds)
+            lo_, hi_ = m["mean"] - m["half"], m["mean"] + m["half"]
+            verdict = "0보다 작다(경합이 많을수록 덜 고른다)" if hi_ < 0 else "0보다 크다" if lo_ > 0 else "0과 구별되지 않는다"
+            body.append(f"- {e.label}, {cp}: 같은 종류의 다른 생존자가 1명 늘 때 그 종류 선택 확률 "
+                        f"{100 * m['mean']:+.1f} ± {100 * m['half']:.1f}%p (시드 {len(per)}개, 음수 {n_neg}개) — CI가 {verdict}.")
+        ax.axhline(0, color="#8c8c8c", ls="--", lw=1)
+        ax.set_xticks(range(len(data)), [e.label for e, _ in data], rotation=35, ha="right", fontsize=8)
+        ax.set_ylabel("기울기 (%p / 경합 1명)")
+        ax.set_title(f"{cp}: 종류 고정효과 기울기 (점 = 시드별)")
+    handles = [plt.Line2D([], [], color=e.color, marker="o" if not e.is_bot else "s", ls="-" if not e.is_bot else ":",
+                          label=e.label) for e, _ in data]
+    fig.legend(handles=handles, loc="lower center", ncol=len(handles), fontsize=9, bbox_to_anchor=(0.5, -0.01))
+    fig.suptitle("랜덤 로비 1000판: 같은 라인 종류의 다른 생존자 수에 따른 종류 선택 (에이전트: 굵은 선 = 시드 평균 ± 95% CI, "
+                 "얇은 선 = 시드별; 판 20개 이상 칸만; 고정 라인 봇은 오른쪽 기울기 패널에만)", fontsize=11)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    A.save(fig, "fig_kind_contention.png")
+    tab = md_table(["정책", "시점", "시드", "기울기 (%p / 경합 1명, 시드 평균 ± 95% CI)", "음수인 시드"], rows)
+    stab = md_table(["정책", "시점", "run", "기울기 [판 단위 부트스트랩 95%], * = 0 제외", "리롤: 경합 0–1명 → 4명+", "4코: 0–1명 → 4명+",
+                     "고밸류: 0–1명 → 4명+"], seed_rows)
+    A.save_md("# 랜덤 로비 라인 종류 경합 (scripts/eval_contention.py --lobby random, 1000판, seed 12345)\n\n"
+              "기울기 = 라인 종류 고정효과를 둔 선형 회귀(그 종류를 골랐나 ~ 그 종류의 다른 생존자 수)의 기울기. "
+              "음수면 같은 종류를 노리는 사람이 많을수록 그 종류를 덜 고른다. 3-2는 거의 모두 살아 있어 경합 수가 "
+              "로비 구성(무작위)으로 정해지고, 5-1은 생존 여부가 섞인다.\n\n" + tab
+              + "\n## 시드별 기울기와 종류별 선택률 (경합 0–1명 → 4명 이상, 각 칸 판 20개 이상일 때)\n\n" + stab,
+              "tab_kind_contention.md")
+    A.section("추가 6. 랜덤 로비 라인 종류 경합 (fig_kind_contention.png, tab_kind_contention.md)",
+              tab + "\n" + "\n".join(body))
 
 
 # ------------------------------------------------------------------ 추가 2. 환경 반복 비교 (하드코딩)
@@ -1486,6 +1638,7 @@ def main(argv=None) -> int:
     verdicts = fig_decision_time_conditioning(A, agents)
     fig_contention(A, agents, bots)
     tab_contention_all(A)
+    fig_kind_contention(A)
     tab_env_iterations(A, agents, verdicts)
     fig_ppo_entropy(A)
     fig_augment_choice(A, agents, bots)

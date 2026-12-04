@@ -254,3 +254,28 @@ def test_mat_pair_diff_is_within_seed():
             rows.append({"run": run, "mat_bin": an.MAT_BINS[0], "is_ap": float(i < 20 * ad_hi)})
     d = an.mat_pair_diff(pd.DataFrame(rows)).set_index("run")["diff"]
     assert d.to_dict() == pytest.approx({"a": 0.4, "b": 0.4})
+
+
+def test_contention_path_reads_lobby_from_name(tmp_path):
+    A = an.Analyzer.__new__(an.Analyzer)
+    A.eval_dir = tmp_path
+    assert an.contention_path(A, "r", False).name == "r__contention.csv"
+    assert an.contention_path(A, "r", False, "random").name == "r__random__contention.csv"
+    assert an.contention_path(A, "fasthv", True, "random").name == "bot_fasthv__random__contention.csv"
+
+
+def test_within_kind_slope_and_boot():
+    """종류 0을 경합 n에 따라 1 − 0.1n 확률로 고르는 정책 → 종류 고정효과 기울기 음수, 부트스트랩 구간이 0을 제외."""
+    rng = np.random.default_rng(1)
+    rows = []
+    for g in range(600):
+        n = rng.integers(0, 6, 3)
+        kind = 0 if rng.random() < 1 - 0.1 * n[0] else 1
+        for k in range(3):
+            rows.append({"run": "r", "game": g, "k": k, "n": int(n[k]), "picked": float(kind == k)})
+    d = pd.DataFrame(rows)
+    b = an.within_kind_slope(d)
+    lo, hi = an.slope_boot_ci(d)
+    assert b < 0 and lo < b < hi < 0
+    const = d.assign(picked=(d.k == 0).astype(float))  # 고정 라인 → 기울기 0
+    assert an.within_kind_slope(const) == pytest.approx(0.0)
