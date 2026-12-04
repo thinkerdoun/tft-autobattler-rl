@@ -503,14 +503,14 @@ def test_invalid_action_raises():
 **Files:**
 - Create: `scripts/run_experiments.ps1`, `results/experiments.md`
 
-**실험 목록** (`TOTAL_STEPS` = 3,000,000 — 1차 파일럿 권장, 동시 실행 4개, 각 n_envs=8, run당 약 45분; 로비는 Task 11b의 새 DEFAULT_LOBBY):
+**실험 목록** (보드 파워 v3 환경, 커밋 c178099 이후; `TOTAL_STEPS` = 4,000,000 — 3차 파일럿에서 DQN이 3M에도 개선 중; 동시 실행 4개, 각 n_envs=8, run당 약 1시간; 로비는 Task 11b의 DEFAULT_LOBBY):
 | 그룹 | 실행 | 수 |
 |---|---|---|
 | main | dqn·ppo × seed 0–4, ranker | 10 |
-| reward | ppo(또는 main에서 나은 알고리즘) × seed 0–4, symmetric | 5 |
-| lobby-gen | 같은 알고리즘 × seed 0–2, `--lobby random` | 3 |
-| hp-min (필수) | ppo lr {1e-4, 1e-3} × seed 0–2 (3e-4는 main 재사용); dqn eps_decay_frac 0.1 × seed 0–2 (0.3은 main 재사용) | 9 |
-| hp-extra (시간 남으면) | ppo ent_coef {0.0, 0.03} × seed 0–2; dqn lr 3e-4 × seed 0–2; ranker_centered × seed 0–4 | 14 |
+| reward | **dqn** × seed 0–4, symmetric (3차 파일럿에서 조건부 행동·연패를 쓰는 알고리즘) | 5 |
+| lobby-gen | dqn × seed 0–2, `--lobby random` | 3 |
+| hp-min (필수) | **ppo ent_coef {0.03, 0.05}** × seed 0–2 (0.01은 main 재사용; 3차 파일럿 PPO 단일 전략 붕괴 대응); dqn eps_decay_frac 0.1 × seed 0–2 (0.3은 main 재사용) | 9 |
+| hp-extra (시간 남으면) | ppo lr {1e-4, 1e-3} × seed 0–2; dqn lr 3e-4 × seed 0–2; dqn ranker_centered × seed 0–4 | 14 |
 
 - [ ] **Step 1:** `run_experiments.ps1 -Group main|reward|hp-min|hp-extra` — 큐에서 최대 동시 N개(`-Parallel 4`) 실행, 각 run 로그를 `runs/<group>_<algo>_<seed>_<tag>/`에.
 - [ ] **Step 2:** main → reward → lobby-gen → hp-min 순서로 실행. 각 그룹 끝나면 모든 run에 대해 `evaluate.py`(기본 로비 1000판), main의 최고 알고리즘 5 seeds와 lobby-gen 3 seeds는 로비 변형 3종도 평가. 봇 기준선 4종도 `bot:<name>`으로 1000판 평가.
