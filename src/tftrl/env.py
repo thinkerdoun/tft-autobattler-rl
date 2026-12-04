@@ -1,4 +1,7 @@
 """단일 에이전트 Gym 스타일 환경. 에이전트 = 0번 플레이어, 나머지 7명은 규칙 봇."""
+import math
+from dataclasses import replace
+
 import numpy as np
 
 from tftrl import config
@@ -68,7 +71,8 @@ def encode_obs(p: PlayerState, lobby: Lobby, phase: Phase, ctx: dict) -> np.ndar
 
 class TFTEnv:
     """reset() → (obs, info), step(a) → (obs, reward, terminated, truncated=False, info).
-    info["action_mask"](bool[96])는 항상 포함, 종료 시 info["placement"], info["episode_log"]."""
+    info["action_mask"](bool[96])는 항상 포함, 종료 시 info["placement"], info["episode_log"],
+    info["early_power_pct"] (2-1 시점 로비 내 보드파워 백분위, 미도달이면 NaN)."""
 
     def __init__(self, reward: str = "ranker", lobby: str = "default", seed: int | None = None,
                  win_k: float = config.WIN_K, bot_noise: float | None = None):
@@ -87,6 +91,7 @@ class TFTEnv:
         self.lobby: Lobby | None = None
         self.bot_names: list[str] | None = None
         self._decision: tuple[Phase, dict] | None = None
+        self._early_power_pct: float | None = None
 
     @property
     def agent(self) -> PlayerState:
@@ -100,7 +105,9 @@ class TFTEnv:
             names = sample_random_lobby(self.rng)
         self.bot_names = list(names)
         self.lobby = Lobby([None] + make_bots(self.bot_names), self.rng, win_k=self.win_k, bot_noise=self.bot_noise)
+        self._early_power_pct = None
         self._decision = self.lobby.next_decision()
+        self._note_early_power()
         phase, ctx = self._decision
         return encode_obs(self.agent, self.lobby, phase, ctx), {"action_mask": self.lobby.current_mask.copy()}
 
@@ -112,12 +119,26 @@ class TFTEnv:
             raise ValueError(f"action {a} is masked out in phase {self._decision[0].name}")
         self.lobby.apply_agent_action(a)
         self._decision = self.lobby.next_decision()
+        self._note_early_power()
         if self._decision is None:
             placement = self.lobby.placements()[0]
             info = {"action_mask": action_mask(Phase.ROUND, self.agent, {}), "placement": placement,
-                    "episode_log": list(self.lobby.log)}
+                    "episode_log": list(self.lobby.log),
+                    "early_power_pct": math.nan if self._early_power_pct is None else self._early_power_pct}
             obs = encode_obs(self.agent, self.lobby, Phase.ROUND, {})
             return obs, float(self.reward_table[placement - 1]), True, False, info
         phase, ctx = self._decision
         obs = encode_obs(self.agent, self.lobby, phase, ctx)
         return obs, 0.0, False, False, {"action_mask": self.lobby.current_mask.copy()}
+
+    def _note_early_power(self) -> None:
+        """2-1 첫 결정 시점에 생존한 다른 플레이어 대비 에이전트 보드파워 백분위(0–100, 동률은 절반)를 기록.
+        연패 운영의 파워 감소는 빼고 잰다(초반 파워가 연패 선택의 원인인지 보려는 지표)."""
+        if self._early_power_pct is not None or self._decision is None:
+            return
+        if (self.lobby.stage, self.lobby.round) < (2, 1):
+            return
+        mine = board_power(replace(self.agent, loss_mode=False))
+        others = [board_power(replace(q, loss_mode=False)) for q in self.lobby.players[1:] if q.alive]
+        below = sum(x < mine for x in others) + 0.5 * sum(x == mine for x in others)
+        self._early_power_pct = 100.0 * below / len(others) if others else math.nan
