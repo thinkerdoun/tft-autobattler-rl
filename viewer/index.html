@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TFT-RL 리플레이 뷰어</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">TFT-RL 리플레이</div>
+  <select id="replaySelect" title="리플레이 선택"></select>
+  <label class="filebtn">파일 열기<input id="fileInput" type="file" accept=".js,.json"></label>
+  <div class="ctrls">
+    <button id="btnPrevRound" title="이전 라운드 (Shift+←)">⏮</button>
+    <button id="btnPrev" title="이전 장면 (←)">◀</button>
+    <button id="btnPlay" title="재생/일시정지 (Space)">▶</button>
+    <button id="btnNext" title="다음 장면 (→)">▶|</button>
+    <button id="btnNextRound" title="다음 라운드 (Shift+→)">⏭</button>
+    <select id="speedSelect" title="재생 속도">
+      <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+      <option value="2">2×</option><option value="4">4×</option>
+    </select>
+  </div>
+  <input id="roundSlider" type="range" min="0" max="0" value="0" title="라운드 이동">
+  <span id="roundLabel" class="roundlabel">-</span>
+  <label class="spectate">관전 <select id="pidSelect"></select></label>
+</header>
+
+<main class="layout">
+  <section class="panel standings">
+    <h2>순위표</h2>
+    <div id="standings" class="standlist"></div>
+  </section>
+
+  <section class="panel center">
+    <div id="phaseBanner" class="phase"></div>
+    <div class="me">
+      <div class="mehead">
+        <div id="meName" class="mename">-</div>
+        <div class="stats">
+          <span class="gold" id="meGold">0</span>
+          <span class="lvl">Lv <b id="meLevel">1</b></span>
+          <span class="xpbar"><span id="meXp"></span><em id="meXpText"></em></span>
+          <span class="hp">HP <b id="meHp">100</b></span>
+          <span id="meStreak" class="streak"></span>
+          <span id="meFree" class="free"></span>
+        </div>
+      </div>
+      <div id="meAugs" class="augs"></div>
+      <div id="meDecision" class="decision"></div>
+    </div>
+
+    <div id="stage" class="stage">
+      <div id="prepView" class="prep">
+        <div class="row">
+          <div class="block grow">
+            <h3>상점 <small id="shopInfo"></small></h3>
+            <div id="shop" class="shop"></div>
+          </div>
+          <div class="block">
+            <h3>재료 · 완성템</h3>
+            <div id="comps" class="chips"></div>
+            <div id="items" class="chips"></div>
+          </div>
+        </div>
+        <div class="block">
+          <h3>보드 <small id="boardInfo"></small></h3>
+          <div id="board" class="board"></div>
+        </div>
+        <div class="block">
+          <h3>보유 기물 <small>(실시간 · 사본 수 → 별)</small></h3>
+          <div id="bench" class="bench"></div>
+        </div>
+      </div>
+      <div id="overlay" class="overlay hidden"></div>
+    </div>
+    <div id="log" class="log"></div>
+  </section>
+
+  <section class="panel feed">
+    <h2>로비 소식</h2>
+    <div id="feed" class="feedlist"></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <span id="status">리플레이를 고르세요.</span>
+  <span class="legend">도형 = 역할(▲AD 딜러 ◆AP 딜러 ■AD 브루저 ⬟AP 브루저 ●순수 탱커 ⬢CC 탱커) · 색 = 코스트 · 화면의 수치는 시뮬레이터 기록 그대로</span>
+</footer>
+
+<script src="replays/index.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
