@@ -117,6 +117,15 @@ def fake(tmp_path_factory):
         cont[f"others_line_{cp}"] = [";".join(map(str, rng.integers(0, 3, 6))) for _ in range(len(main0))]
         cont[f"chosen_line_{cp}"] = rng.integers(0, 6, len(main0))
     pd.DataFrame(cont).to_csv(evald / "main_dqn_s0_ranker__contention.csv", index=False)
+    # 증강 제시 기록 (scripts/eval_augments.py 형식): main_dqn_s0만
+    names = ["목돈", "리롤 도우미", "상징", "강화"]
+    aug = {"game": main0.game, "seed": main0.seed, "placement": main0.placement}
+    for k in ("21", "32", "42"):
+        offers = [rng.choice(names, 3, replace=False) for _ in range(len(main0))]
+        aug[f"offers_{k}"] = [";".join(o) for o in offers]
+        aug[f"tier_{k}"] = 1
+        aug[f"chosen_{k}"] = [o[0] for o in offers]
+    pd.DataFrame(aug).to_csv(evald / "main_dqn_s0_ranker__augments.csv", index=False)
     for b in ["reroll", "fasthv", "random"]:
         g, dec = _games_and_decisions(rng, 120, 0.5)
         g.to_csv(evald / f"bot_{b}.csv", index=False)
@@ -136,7 +145,8 @@ def test_outputs_created(fake):
                 "fig_free_reroll_line.png", "fig_dmg_by_items.png", "fig_commit_round.png",
                 "fig_lossstreak_by_early_power.png", "fig_level_timeline.png", "fig_decision_time_conditioning.png",
                 "tab_decision_time.md", "tab_env_iterations.md", "fig_ppo_entropy.png", "tab_ppo_entropy.md",
-                "fig_contention.png", "tab_contention.md"]
+                "fig_contention.png", "tab_contention.md", "tab_contention_all.md", "tab_decision_time_seeds.md",
+                "tab_ppo_runs.md", "fig_augment_choice.png", "tab_augment_choice.md", "tab_augment_by_line.md"]
     for name in expected:
         p = fake["out"] / name
         assert p.exists() and p.stat().st_size > 0, name
@@ -219,3 +229,28 @@ def test_contention_frame_values(tmp_path):
     assert f.others.tolist() == pytest.approx([7 / 5, 4 / 5])
     assert f.less.tolist() == [1.0, 0.0]  # 0 vs 2 → 덜 붐빔, 3 vs 2 → 더 붐빔
     assert A.logs == []
+
+
+def test_augment_pick_rate(fake):
+    """가짜 기록은 항상 첫 제시를 고름 → 증강별 선택률 = 그 증강이 첫 칸에 제시된 비율."""
+    a = pd.read_csv(fake["eval"] / "main_dqn_s0_ranker__augments.csv")
+    offers = pd.concat([a[f"offers_{k}"].str.split(";") for k in ("21", "32", "42")])
+    first = offers.map(lambda o: o[0] == "상징").sum() / offers.map(lambda o: "상징" in o).sum()
+    tab = (fake["out"] / "tab_augment_choice.md").read_text(encoding="utf-8")
+    assert f"| 상징 | {100 * first:.1f}% (표본 1)" in tab
+
+
+def test_pct_yerr_clips_to_range():
+    y = an.pct_yerr(np.array([10.0, 95.0]), np.array([30.0, 30.0]), True)
+    assert y[0].tolist() == [10.0, 30.0] and y[1].tolist() == [30.0, 5.0]
+    assert an.pct_yerr(np.array([3.0]), np.array([5.0]), False).tolist() == [5.0]
+
+
+def test_mat_pair_diff_is_within_seed():
+    rows = []
+    for run, (ap_hi, ad_hi) in {"a": (0.9, 0.5), "b": (0.4, 0.0)}.items():
+        for i in range(20):
+            rows.append({"run": run, "mat_bin": an.MAT_BINS[4], "is_ap": float(i < 20 * ap_hi)})
+            rows.append({"run": run, "mat_bin": an.MAT_BINS[0], "is_ap": float(i < 20 * ad_hi)})
+    d = an.mat_pair_diff(pd.DataFrame(rows)).set_index("run")["diff"]
+    assert d.to_dict() == pytest.approx({"a": 0.4, "b": 0.4})

@@ -9,6 +9,8 @@
 - 평가 CSV: 기본 로비 `<eval>/<run>.csv`, 로비 변형 `<eval>/<run>__<lobby>.csv`, 봇 `<eval>/bot_<name>.csv`,
   결정 로그는 같은 이름 + `_decisions.csv` (열 정의는 scripts/evaluate.py docstring).
 - 경합 기록(있으면): `<eval>/<run>__contention.csv`, `<eval>/bot_<name>__contention.csv` (scripts/eval_contention.py).
+- 증강 제시 기록(있으면): `<eval>/<run>__augments.csv`, `<eval>/bot_<name>__augments.csv` (scripts/eval_augments.py).
+- 요약 파일에 `<!-- 수동 해석 시작 -->` ~ `<!-- 수동 해석 끝 -->` 블록이 있으면 다시 생성해도 맨 위에 보존한다.
 
 CI 규칙: 모든 수치는 평균 ± 95% CI (`tftrl.stats.mean_ci`). 한 조건에 run(시드)이 2개 이상이면 시드별 값의 CI,
 run이 1개(봇, 시드 1개 조건)이면 판 단위 값의 CI. 데이터가 없는 그림은 건너뛰고 로그를 남긴다.
@@ -28,6 +30,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from matplotlib import font_manager  # noqa: E402
 
+from tftrl.augments import AUGMENTS  # noqa: E402
 from tftrl.items import RECIPE, Component  # noqa: E402
 from tftrl.stats import mean_ci  # noqa: E402
 
@@ -336,12 +339,38 @@ def ent_metric(e: Ent, val: str):
     return ci_scalar(add_game_cols(e.games), val, e.unit)
 
 
+def pct_yerr(m, h, pct: bool):
+    """CI 반폭 → errorbar yerr. 비율(%)이면 가능한 범위 [0, 100]에서 자른 비대칭 막대 (시드 간 분산이 큰 PPO에서
+    CI가 0% 아래·100% 위로 나가는 것을 막는다; 수치 표의 CI는 자르지 않는다)."""
+    m, h = np.asarray(m, dtype=float), np.nan_to_num(np.asarray(h, dtype=float))
+    if not pct:
+        return h
+    return np.vstack([np.clip(np.minimum(h, m), 0, None), np.clip(np.minimum(h, 100 - m), 0, None)])
+
+
 def bar_ci(ax, x, rows, color, width=0.8, label=None, pct=False):
     m = np.array([r["mean"] if r is not None else np.nan for r in rows], dtype=float)
     h = np.array([r["half"] if r is not None else 0 for r in rows], dtype=float)
     k = 100 if pct else 1
-    ax.bar(x, m * k, width, yerr=h * k, color=color, label=label, capsize=3, edgecolor="white", linewidth=1,
-           error_kw={"elinewidth": 1})
+    ax.bar(x, m * k, width, yerr=pct_yerr(m * k, h * k, pct), color=color, label=label, capsize=3,
+           edgecolor="white", linewidth=1, error_kw={"elinewidth": 1})
+
+
+SEED_DOT = {"s": 14, "color": "#222222", "edgecolor": "white", "linewidths": 0.5, "zorder": 4}
+
+
+def seed_dots(ax, x, vals, width=0.8, pct=False, label=None) -> None:
+    """시드(run)별 값을 막대 위에 점으로 (값이 2개 이상일 때만). 시드 간 분산(특히 PPO)을 숨기지 않기 위함."""
+    v = np.asarray([x_ for x_ in vals if not pd.isna(x_)], dtype=float) * (100 if pct else 1)
+    if len(v) < 2:
+        return
+    ax.scatter(x + np.linspace(-width / 4, width / 4, len(v)), v, label=label, **SEED_DOT)
+
+
+def per_run(df: pd.DataFrame, val: str, mask=None) -> list[float]:
+    """run별 평균 (mask가 있으면 그 판·결정만)."""
+    d = df if mask is None else df[mask]
+    return d.groupby("run")[val].mean().tolist()
 
 
 # ------------------------------------------------------------------ 1. 학습 곡선
@@ -362,6 +391,8 @@ def fig_learning_curves(A: Analyzer) -> None:
         c = c[c.step.isin(steps)].assign(game=0)
         t = ci_table(c, "step", "mean_placement", "seed")
         x = t.index.to_numpy() / 1e6
+        for cv in curves:  # 시드별 곡선 (얇은 선)
+            ax.plot(cv.step / 1e6, cv.mean_placement, color=ALGO_COLOR[algo], lw=0.8, alpha=0.35)
         ax.plot(x, t["mean"], color=ALGO_COLOR[algo], label=f"{ALGO_KO[algo]} (시드 {len(curves)}개)", marker="o",
                 markersize=4)
         ax.fill_between(x, t["mean"] - t["half"], t["mean"] + t["half"], color=ALGO_COLOR[algo], alpha=0.2, lw=0)
@@ -375,7 +406,7 @@ def fig_learning_curves(A: Analyzer) -> None:
     ax.axhline(4.5, color="#8c8c8c", ls="--", lw=1, label="로비 평균 (4.5)")
     ax.set_xlabel("학습 스텝 (백만)")
     ax.set_ylabel("평균 등수 (낮을수록 좋음)")
-    ax.set_title("학습 곡선: 체크포인트 평가 평균 등수 (시드 평균 ± 95% CI)")
+    ax.set_title("학습 곡선: 체크포인트 평가 평균 등수 (굵은 선 = 시드 평균 ± 95% CI, 얇은 선 = 시드별)", fontsize=10)
     ax.legend()
     A.save(fig, "fig_learning_curves.png")
     A.section("학습 곡선 (fig_learning_curves.png)", "\n".join(body))
@@ -387,17 +418,32 @@ def fig_main_bars(A: Analyzer, agents: list[Ent], bots: list[Ent]) -> None:
     if not agents:
         return A.skip("fig_main_bars", "main 조건 평가 CSV 없음")
     res = {e.key: {v: ent_metric(e, v) for v, _, _ in MAIN_METRICS} for e in ents}
-    fig, axes = plt.subplots(1, 4, figsize=(15, 4.2))
-    x = np.arange(len(ents))
+    # 그림에서는 랜덤봇(7.7등, 7·8등 96%)을 빼서 축이 눌리지 않게 한다 (표에는 남김).
+    shown = [e for e in ents if e.key != "bot_random"]
+    fig, axes = plt.subplots(1, 4, figsize=(15, 4.4))
+    x = np.arange(len(shown))
     for ax, (v, name, pct) in zip(axes, MAIN_METRICS):
-        for i, e in enumerate(ents):
-            bar_ci(ax, [i], [res[e.key][v]], e.color, pct=pct)
-        ax.set_xticks(x, [e.label for e in ents], rotation=40, ha="right")
-        ax.set_ylabel(name + (" (%)" if pct else " (낮을수록 좋음)"))
+        for i, e in enumerate(shown):
+            r = res[e.key][v]
+            bar_ci(ax, [i], [r], e.color, pct=pct)
+            if not e.is_bot:
+                seed_dots(ax, i, per_run(add_game_cols(e.games), v), pct=pct,
+                          label="시드별 값" if i == 0 and v == "placement" else None)
+            k = 100 if pct else 1
+            top = r["mean"] * k + (r["half"] * k if r["n_units"] >= 2 else 0)
+            if e.unit == "seed":
+                top = max(top, max(per_run(add_game_cols(e.games), v)) * k)
+            ax.text(i, top + (0.08 if not pct else 1.0), f"{r['mean'] * k:.2f}" if not pct else f"{r['mean'] * k:.0f}",
+                    ha="center", va="bottom", fontsize=8)
+        ax.set_xticks(x, [e.label for e in shown], rotation=40, ha="right")
+        ax.set_ylabel(name + (" (%)" if pct else " (1 = 최고, 낮을수록 좋음)"))
         ax.set_title(name)
         if v == "placement":
-            ax.axhline(4.5, color="#8c8c8c", ls="--", lw=1)
-    fig.suptitle("기본 로비 1000판 평가: 학습 정책 vs 규칙 봇 (에이전트: 시드 평균 ± 95% CI, 봇: 판 단위 CI)")
+            ax.axhline(4.5, color="#8c8c8c", ls="--", lw=1, label="로비 평균 4.5")
+            ax.set_ylim(1, 6.6)
+            ax.legend(fontsize=7, loc="upper left")
+    fig.suptitle("기본 로비 1000판 평가: 학습 정책 vs 규칙 봇 (에이전트: 시드 평균 ± 95% CI와 시드별 점, "
+                 "봇: 판 단위 CI; 랜덤봇 7.71등은 표에만)", fontsize=11)
     fig.tight_layout()
     A.save(fig, "fig_main_bars.png")
     rows = [[e.label, f"{len(e.runs)} run / {len(e.games)}판"] +
@@ -448,6 +494,8 @@ def fig_reward_ablation(A: Analyzer) -> None:
                                                           "n_loss_mode_rounds"]}
         bar_ci(axes[1], [i], [res[e.key]["bot2"]], e.color, pct=True)
         bar_ci(axes[2], [i], [res[e.key]["used_loss"]], e.color, pct=True)
+        seed_dots(axes[1], i, per_run(g, "bot2"), pct=True, label="시드별 값" if i == 0 else None)
+        seed_dots(axes[2], i, per_run(g, "used_loss"), pct=True)
     axes[0].set_xticks(range(1, 9), [f"{p}등" for p in range(1, 9)])
     axes[0].set_ylabel("판 비율 (%)")
     axes[0].set_title("순위 분포")
@@ -456,7 +504,9 @@ def fig_reward_ablation(A: Analyzer) -> None:
         ax.set_xticks(range(len(ents)), [e.label for e in ents], rotation=20)
         ax.set_ylabel(t)
         ax.set_title(t.split(" (")[0])
-    fig.suptitle(f"보상 비교 ({ALGO_KO[algo]}, 기본 로비 1000판, 시드 평균 ± 95% CI)")
+    axes[1].legend(fontsize=7)
+    axes[2].set_ylim(0, 105)
+    fig.suptitle(f"보상 비교 ({ALGO_KO[algo]}, 기본 로비 1000판, 시드 평균 ± 95% CI, 점 = 시드별 값)")
     fig.tight_layout()
     A.save(fig, "fig_reward_ablation.png")
     r, s = res[ents[0].key], res[ents[1].key]
@@ -497,7 +547,11 @@ def fig_hparams(A: Analyzer) -> None:
     for ax, (algo, f, name, rows) in zip(axes[0], fams):
         for i, (v, e, r) in enumerate(rows):
             bar_ci(ax, [i], [r], e.color)
-            ax.text(i, r["mean"] + r["half"] + 0.05, f"{r['mean']:.2f}", ha="center", va="bottom", fontsize=8)
+            seeds = per_run(e.games, "placement")
+            seed_dots(ax, i, seeds)
+            ax.text(i, max([r["mean"] + r["half"]] + seeds) + 0.05, f"{r['mean']:.2f}", ha="center", va="bottom",
+                    fontsize=8)
+        ax.set_ylim(1, None)
         ax.set_xticks(range(len(rows)), [f"{v:g}" + (" (기본)" if np.isclose(v, HP_DEFAULT[algo][f]) else "")
                                           for v, _, _ in rows])
         ax.set_xlabel(name)
@@ -512,7 +566,7 @@ def fig_hparams(A: Analyzer) -> None:
         if default is not None and not np.isclose(best_v, HP_DEFAULT[algo][f]):
             line += " 가장 좋은 값 vs 기본값: " + compare(best, default, f"{best_v:g}", "기본")
         body.append(line)
-    fig.suptitle("하이퍼파라미터별 최종 평균 등수 (기본 로비 1000판, 시드 평균 ± 95% CI)")
+    fig.suptitle("하이퍼파라미터별 최종 평균 등수 (기본 로비 1000판, 시드 평균 ± 95% CI, 점 = 시드별 값)")
     fig.tight_layout()
     A.save(fig, "fig_hparams.png")
     A.section("하이퍼파라미터 (fig_hparams.png)", "\n".join(body))
@@ -564,9 +618,13 @@ def fig_line_by_augment(A: Analyzer, agents: list[Ent]) -> None:
         for ax, col, name in [(row[0], "aug_econ_sum", "증강 경제 점수"), (row[1], "aug_combat_sum", "증강 전투 점수")]:
             g["_t"] = tercile(g[col], labels)
             for j, line in enumerate(LINES):
-                t = ci_table(g.assign(_v=(g.final_line == line).astype(float)), "_t", "_v", e.unit)
+                gv = g.assign(_v=(g.final_line == line).astype(float))
+                t = ci_table(gv, "_t", "_v", e.unit)
                 bar_ci(ax, np.arange(3) + (j - 1) * 0.27, [t.loc[l] if l in t.index else None for l in labels],
                        LINE_COLOR[line], 0.27, LINE_KO[line], pct=True)
+                for i, l in enumerate(labels):
+                    seed_dots(ax, i + (j - 1) * 0.27, per_run(gv, "_v", gv._t == l), 0.27, pct=True,
+                              label="시드별 값" if (i, j) == (0, 0) and e.unit == "seed" else None)
                 if line == "reroll":
                     body.append(f"- {e.label}, {name} 상위 vs 하위 3분위의 리롤 라인 비율: "
                                 + compare(t.loc["상위"], t.loc["하위"], "상위", "하위", pct=True))
@@ -574,8 +632,11 @@ def fig_line_by_augment(A: Analyzer, agents: list[Ent]) -> None:
             ax.set_xlabel(name + " 3분위")
             ax.set_ylabel("최종 라인 비율 (%)")
             ax.set_title(f"{e.label}: {name}별 최종 라인")
-            ax.legend(ncol=3, fontsize=8)
-    fig.suptitle("증강 성격별 최종 라인 분포 (시드 평균 ± 95% CI)")
+            ax.set_ylim(0, 125)
+            ax.set_yticks(range(0, 101, 20))
+            ax.legend(ncol=4, fontsize=7, loc="upper center")
+    fig.suptitle("증강 성격별 최종 라인 분포 (시드 평균 ± 95% CI, 점 = 시드별 값; 시드마다 한 라인에 고정된 정책은 점이 0%·100%에 모인다)",
+                 fontsize=10)
     fig.tight_layout()
     A.save(fig, "fig_line_by_augment.png")
     A.section("증강 성격별 최종 라인 (fig_line_by_augment.png)", "\n".join(body))
@@ -601,8 +662,8 @@ def fig_tier_pattern(A: Analyzer, agents: list[Ent]) -> None:
         for ax, (v, name) in zip(axes.flat, panels):
             t = ci_table(g, "aug_tier_sum", v, e.unit)
             t = t[t.n_games >= 20]
-            ax.errorbar(t.index + off, 100 * t["mean"], yerr=100 * t["half"], color=e.color, marker="o",
-                        capsize=3, label=e.label)
+            ax.errorbar(t.index + off, 100 * t["mean"], yerr=pct_yerr(100 * t["mean"], 100 * t["half"], True),
+                        color=e.color, marker="o", capsize=3, label=e.label)
             ax.set_xlabel("증강 등급 합 (실버 0 · 골드 1 · 프리즘 2)")
             ax.set_ylabel(name)
             ax.set_title(name.split(" (")[0])
@@ -635,15 +696,22 @@ def fig_free_reroll_line(A: Analyzer, agents: list[Ent], bots: list[Ent]) -> Non
         bar_ci(ax, [i + 0.2], [rows[1]], e.color, 0.38, pct=True)
         ax.patches[-1].set_hatch("///")
         if not e.is_bot:
+            for dx, k in [(-0.2, 0), (0.2, 1)]:
+                seed_dots(ax, i + dx, per_run(g, "is_reroll", g.got_free_reroll_aug == k), 0.38, pct=True)
+        if not e.is_bot:
             body.append(f"- {e.label} 리롤 라인 비율, 리롤 뭉치 보유 vs 미보유: "
                         + compare(rows[1], rows[0], "보유", "미보유", pct=True)
                         + (f" (보유 {int(rows[1]['n_games'])}판)" if rows[1] is not None else ""))
     ax.set_xticks(range(len(ents)), [e.label for e in ents], rotation=20)
     ax.set_ylabel("최종 리롤 라인 비율 (%)")
     from matplotlib.patches import Patch
+    from matplotlib.lines import Line2D
     ax.legend(handles=[Patch(facecolor="#bbbbbb", label="리롤 뭉치 미보유"),
-                       Patch(facecolor="#bbbbbb", hatch="///", label="리롤 뭉치 보유")])
-    ax.set_title("리롤 뭉치 보유 여부별 최종 리롤 라인 선택률 (최종 보유 기준)")
+                       Patch(facecolor="#bbbbbb", hatch="///", label="리롤 뭉치 보유"),
+                       Line2D([], [], marker="o", ls="", color=SEED_DOT["color"], markersize=4, label="시드별 값")],
+              fontsize=8, loc="upper right")
+    ax.set_ylim(0, 105)
+    ax.set_title("리롤 뭉치 보유 여부별 최종 리롤 라인 선택률 (최종 보유 기준, 시드 평균 ± 95% CI)")
     A.save(fig, "fig_free_reroll_line.png")
     body.append("- 최종 보유 기준이라 '라인에 맞는 증강을 골랐다'와 구분되지 않는다. 결정 시점 분석(fig_decision_time_conditioning) 참고.")
     A.section("리롤 뭉치와 리롤 라인 (fig_free_reroll_line.png)", "\n".join(body))
@@ -660,8 +728,17 @@ def fig_dmg_by_items(A: Analyzer, agents: list[Ent], bots: list[Ent]) -> None:
         g["_d"] = (g.items_ad - g.items_ap).clip(-4, 4)
         t = ci_table(g, "_d", "is_ad", e.unit)
         t = t[t.n_games >= 20]
-        ax.errorbar(t.index + (k - len(ents) / 2) * 0.06, 100 * t["mean"], yerr=100 * t["half"], color=e.color,
-                    marker="o" if not e.is_bot else "s", ls="-" if not e.is_bot else ":", capsize=3, label=e.label)
+        if e.is_bot:
+            ax.errorbar(t.index + (k - len(ents) / 2) * 0.06, 100 * t["mean"],
+                        yerr=pct_yerr(100 * t["mean"], 100 * t["half"], True), color=e.color, marker="s", ls=":",
+                        lw=1.2, markersize=4, capsize=2, label=e.label)
+        else:
+            # 에이전트: 굵은 선 = 시드 평균, 얇은 선 = 시드별 (시드마다 캐리 유형이 고정된 정책은 0%/100% 수평선)
+            ax.plot(t.index, 100 * t["mean"], color=e.color, marker="o", lw=2.5, label=f"{e.label} (시드 평균)")
+            for run, gr in g.groupby("run"):
+                s = gr.groupby("_d").is_ad.agg(["mean", "size"])
+                s = s[s["size"] >= 20]
+                ax.plot(s.index, 100 * s["mean"], color=e.color, lw=0.8, alpha=0.45)
         if not e.is_bot:
             g["_side"] = np.where(g._d >= 2, "ad", np.where(g._d <= -2, "ap", "mid"))
             s = ci_table(g, "_side", "is_ad", e.unit)
@@ -670,8 +747,10 @@ def fig_dmg_by_items(A: Analyzer, agents: list[Ent], bots: list[Ent]) -> None:
                             + compare(s.loc["ad"], s.loc["ap"], "AD 우세", "AP 우세", pct=True))
     ax.set_xlabel("최종 보유 AD 재료 - AP 재료 (±4에서 자름)")
     ax.set_ylabel("AD 캐리 선택 비율 (%)")
-    ax.set_title("보유 재료 균형별 AD 캐리 선택 (최종 상태, 판 20개 이상 칸만)")
-    ax.legend(fontsize=8)
+    ax.set_title("보유 재료 균형별 AD 캐리 선택 (최종 상태, 판 20개 이상 칸만)\n"
+                 "에이전트: 굵은 선 = 시드 평균, 얇은 선 = 시드별 / 봇: 점선 ± 판 단위 95% CI", fontsize=10)
+    ax.set_ylim(-3, 103)
+    ax.legend(fontsize=8, loc="upper left")
     A.save(fig, "fig_dmg_by_items.png")
     body.append("- 최종 재료는 회전초밥 선택의 결과이기도 해서 역인과가 섞인다. 결정 시점 분석의 '회전초밥 전' 구간 참고.")
     A.section("재료 균형과 캐리 유형 (fig_dmg_by_items.png)", "\n".join(body))
@@ -701,7 +780,8 @@ def fig_commit_round(A: Analyzer, agents: list[Ent]) -> None:
             if m.sum() == 0:
                 continue
             ax.plot(range(len(order)), m, color=LINE_COLOR[line], marker="o", markersize=3, label=f"최종 {LINE_KO[line]}")
-            ax.fill_between(range(len(order)), m - h, m + h, color=LINE_COLOR[line], alpha=0.2, lw=0)
+            ax.fill_between(range(len(order)), np.clip(m - h, 0, 100), np.clip(m + h, 0, 100), color=LINE_COLOR[line],
+                            alpha=0.2, lw=0)
         step = max(1, len(order) // 12)
         ax.set_xticks(range(0, len(order), step), [sr_label(order[i]) for i in range(0, len(order), step)],
                       rotation=45)
@@ -731,6 +811,9 @@ def fig_lossstreak_by_early_power(A: Analyzer, agents: list[Ent]) -> None:
                             (axes[1], "placement", "평균 등수 (낮을수록 좋음)")]:
             t = ci_table(g, "_q", v, e.unit)
             bar_ci(ax, np.arange(4) + off, [t.loc[l] for l in labels], e.color, 0.35, e.label)
+            for i, l in enumerate(labels):
+                seed_dots(ax, i + off, per_run(g, v, g._q == l), 0.35,
+                          label="시드별 값" if (i, k) == (0, 0) and v == "placement" and e.unit == "seed" else None)
             ax.set_xticks(range(4), labels)
             ax.set_xlabel("2-1 시점 보드 파워 백분위 4분위")
             ax.set_ylabel(name)
@@ -742,8 +825,10 @@ def fig_lossstreak_by_early_power(A: Analyzer, agents: list[Ent]) -> None:
                     f"(4분위 {fmt(b2.loc[labels[3]], True)}).")
     axes[0].set_title("초반 파워별 연패 운영 사용")
     axes[1].set_title("초반 파워별 평균 등수")
+    axes[1].set_ylim(1, None)
     axes[0].legend()
-    fig.suptitle("초반 파워 4분위별 연패 운영과 성적 — '망한 판 6등 사수' 검증 (시드 평균 ± 95% CI)")
+    axes[1].legend(fontsize=8, loc="upper right")
+    fig.suptitle("초반 파워 4분위별 연패 운영과 성적 — '망한 판 6등 사수' 검증 (시드 평균 ± 95% CI, 점 = 시드별 값)")
     fig.tight_layout()
     A.save(fig, "fig_lossstreak_by_early_power.png")
     A.section("초반 파워와 연패 운영 (fig_lossstreak_by_early_power.png)", "\n".join(body))
@@ -827,68 +912,117 @@ def judge_event(s: dict) -> str:
     return "획득 전후 모두 차이가 뚜렷하지 않다 → 이 증강에 따른 라인 전환 근거 없음."
 
 
+MIN_EVENT_GAMES = 20  # 시드 단위 CI에 넣을 run의 최소 획득 판 수 (예: 증강을 2판만 고른 시드는 노이즈만 더한다)
+
+
+def mat_pair_diff(sub: pd.DataFrame, min_n: int = 20) -> pd.DataFrame:
+    """run별 (AP≥2×AD 구간 AP 캐리 비율) − (AD≥2×AP 구간 AP 캐리 비율). 두 구간 모두 결정 min_n개 이상인 run만."""
+    out = []
+    for run, g in sub.groupby("run"):
+        s = g.groupby("mat_bin").is_ap.agg(["mean", "size"])
+        if all(b in s.index and s.loc[b, "size"] >= min_n for b in (MAT_BINS[0], MAT_BINS[4])):
+            out.append({"run": run, "game": 0, "ap_hi": s.loc[MAT_BINS[4], "mean"], "ad_hi": s.loc[MAT_BINS[0], "mean"],
+                        "diff": s.loc[MAT_BINS[4], "mean"] - s.loc[MAT_BINS[0], "mean"]})
+    return pd.DataFrame(out, columns=["run", "game", "ap_hi", "ad_hi", "diff"])
+
+
 def fig_decision_time_conditioning(A: Analyzer, agents: list[Ent]) -> dict:
     ents = [e for e in agents if len(A.decisions(e))]
     if not ents:
         A.skip("fig_decision_time_conditioning", "에이전트 결정 로그 없음")
         return {}
-    fig, axes = plt.subplots(1, 3, figsize=(16, 4.6))
-    rows, body, verdicts = [], [], {}
+    fig, axes = plt.subplots(1, 3, figsize=(16, 4.8))
+    rows, body, verdicts, seed_rows = [], [], {}, []
     for k, e in enumerate(ents):
         d = A.decisions(e)
         off = (k - (len(ents) - 1) / 2) * 0.12
         for ax, (flag, aug) in zip(axes[:2], AUG_FLAGS.items()):
             a = event_study(d, flag)
+            n_by_run = a[["run", "game"]].drop_duplicates().groupby("run").size() if len(a) else pd.Series(dtype=int)
+            for run in e.runs:  # 시드별 이중차분 (판 단위 CI)
+                ar = a[a.run == run] if len(a) else a
+                if len(ar) == 0:
+                    seed_rows.append([e.label, aug, run, 0] + ["—"] * 3)
+                    continue
+                sr = event_summary(ar, "game")
+                seed_rows.append([e.label, aug, run, sr["n_games"], fmt(sr["after"]["is_reroll"], True),
+                                  fmt(sr["before"]["excess"], True), fmt(sr["jump"], True)])
+            small = [r for r in e.runs if n_by_run.get(r, 0) < MIN_EVENT_GAMES]
+            if small and e.unit == "seed":
+                A.log(f"{e.label}, {aug}: 획득 판 {MIN_EVENT_GAMES}개 미만 run 제외(시드 CI) — "
+                      + ", ".join(f"{r}({int(n_by_run.get(r, 0))}판)" for r in small))
+                a = a[~a.run.isin(small)] if len(a) else a
             if a.empty:
-                rows.append([e.label, aug, 0] + ["—"] * 6)
+                rows.append([e.label, aug, 0, 0] + ["—"] * 6)
                 continue
             t = ci_table(a, "rel", "is_reroll", e.unit)
             b = ci_table(a, "rel", "base", e.unit)
-            ax.errorbar(t.index + off, 100 * t["mean"], yerr=100 * t["half"], color=e.color, marker="o", capsize=3,
-                        label=f"{e.label}: 획득한 판")
+            ax.errorbar(t.index + off, 100 * t["mean"], yerr=pct_yerr(100 * t["mean"], 100 * t["half"], True),
+                        color=e.color, marker="o", capsize=3, elinewidth=1,
+                        ecolor=matplotlib.colors.to_rgba(e.color, 0.45), label=f"{e.label}: 획득한 판")
             ax.plot(b.index + off, 100 * b["mean"], color=e.color, ls="--", lw=1.3, label=f"{e.label}: 같은 라운드 미획득 판")
             s = event_summary(a, e.unit)
+            n_runs = a.run.nunique()
             verdicts[(e.key, aug)] = judge_event(s)
-            rows.append([e.label, aug, s["n_games"], fmt(s["before"]["is_reroll"], True),
+            rows.append([e.label, aug, n_runs, s["n_games"], fmt(s["before"]["is_reroll"], True),
                          fmt(s["before"]["base"], True), fmt(s["after"]["is_reroll"], True),
                          fmt(s["after"]["base"], True), fmt(s["before"]["excess"], True), fmt(s["jump"], True)])
-            body.append(f"- {e.label}, {aug}: 획득 판 {s['n_games']}개. 획득 전 3결정 리롤 라인 "
+            body.append(f"- {e.label}, {aug}: 시드 {n_runs}개, 획득 판 {s['n_games']}개. 획득 전 3결정 리롤 라인 "
                         f"{fmt(s['before']['is_reroll'], True)} (같은 라운드 미획득 판 {fmt(s['before']['base'], True)}), "
                         f"획득 후 3결정 {fmt(s['after']['is_reroll'], True)} (미획득 {fmt(s['after']['base'], True)}). "
                         + sign_text(s["before"]["excess"], "획득 전 초과분") + " "
                         + sign_text(s["jump"], "이중차분(후 초과 - 전 초과)") + f" **판정: {verdicts[(e.key, aug)]}**")
-        # 재료 구간별 AP 캐리 선택
+        # 재료 구간별 AP 캐리 선택. 비교는 시드 안에서 짝지은 차이(AP 우세 구간 − AD 우세 구간)의 시드 CI.
         for sub, name, ls in [(d[d.stage >= 2], "2-1 이후 전체 결정", "-"),
                               (d[(d.stage == 2) & d["round"].isin([1, 2, 3])], "첫 회전초밥 전(2-1~2-3)", ":")]:
             sub = sub.dropna(subset=["mat_bin"])
             t = ci_table(sub, "mat_bin", "is_ap", e.unit).reindex(MAT_BINS)
             t = t.where(t.n_games >= 20)
-            axes[2].errorbar(np.arange(5) + off, 100 * t["mean"], yerr=100 * t["half"].fillna(0), color=e.color,
-                             marker="o", ls=ls, capsize=3, label=f"{e.label}: {name}")
-            if MAT_BINS[0] in t.index and MAT_BINS[4] in t.index and not t.loc[[MAT_BINS[0], MAT_BINS[4]]].isna().any().any():
-                body.append(f"- {e.label} AP 캐리 선택, {name}: " + compare(
-                    t.loc[MAT_BINS[4]], t.loc[MAT_BINS[0]], "AP≥2×AD", "AD≥2×AP", pct=True))
+            axes[2].errorbar(np.arange(5) + off, 100 * t["mean"],
+                             yerr=pct_yerr(100 * t["mean"], 100 * t["half"], True), color=e.color,
+                             marker="o", ls=ls, capsize=3, elinewidth=1,
+                             ecolor=matplotlib.colors.to_rgba(e.color, 0.45), label=f"{e.label}: {name}")
+            pdiff = mat_pair_diff(sub)
+            if len(pdiff):
+                r = ci_scalar(pdiff, "diff", "seed" if len(pdiff) >= 2 else "game")
+                n_pos = int((pdiff["diff"] > 0).sum())
+                body.append(f"- {e.label} AP 캐리 선택, {name}: 시드별 (AP≥2×AD 구간 − AD≥2×AP 구간) 차이 "
+                            + sign_text(r, "평균") + f" 시드 {len(pdiff)}개 중 {n_pos}개에서 양수.")
+                for p in pdiff.itertuples():
+                    seed_rows.append([e.label, f"재료: {name}", p.run, "—", f"AP우세 {100 * p.ap_hi:.0f}%",
+                                      f"AD우세 {100 * p.ad_hi:.0f}%", f"차이 {100 * p.diff:+.0f}%p"])
     for ax, aug in zip(axes[:2], AUG_FLAGS.values()):
         ax.axvline(-0.5, color="#8c8c8c", lw=1)
         ax.set_xlabel(f"'{aug}' 획득 기준 상대 라운드 결정 (0 = 처음 보유한 결정)")
         ax.set_ylabel("리롤 라인 선택 비율 (%)")
         ax.set_title(f"{aug} 획득 전후 리롤 라인 선택")
-        ax.legend(fontsize=7)
+        ax.set_ylim(0, 125)
+        ax.set_yticks(range(0, 101, 20))
+        ax.legend(fontsize=7, ncol=2, loc="upper center")
     axes[2].set_xticks(range(5), MAT_BINS)
     axes[2].set_xlabel("결정 시점 보유 재료 (완성템 안 재료 포함)")
     axes[2].set_ylabel("AP 캐리 선택 비율 (%)")
     axes[2].set_title("결정 시점 재료 균형별 AP 캐리 선택")
-    axes[2].legend(fontsize=7)
-    fig.suptitle("결정 시점 기준 조건부 행동 (라운드 결정 단위, 판 20개 이상 칸만, 95% CI)")
+    axes[2].set_ylim(0, 125)
+    axes[2].set_yticks(range(0, 101, 20))
+    axes[2].legend(fontsize=7, ncol=2, loc="upper center")
+    fig.suptitle(f"결정 시점 기준 조건부 행동 (라운드 결정 단위, 판 20개 이상 칸만, 시드 평균 ± 95% CI; "
+                 f"증강 패널은 획득 판 {MIN_EVENT_GAMES}개 이상인 시드만)", fontsize=11)
     fig.tight_layout()
     A.save(fig, "fig_decision_time_conditioning.png")
-    tab = md_table(["정책", "증강", "획득 판", "획득 전 리롤", "(미획득 같은 라운드)", "획득 후 리롤",
+    A.save_md("# 결정 시점 조건부 분석: 시드별 값\n\n"
+              "증강 행: 획득 판 수, 획득 후 3결정 리롤 라인 비율, 획득 전 초과분, 이중차분 (모두 그 run의 판 단위 95% CI). "
+              "재료 행: 그 구간에서 AP≥2×AD일 때와 AD≥2×AP일 때의 AP 캐리 선택 비율과 차이(결정 20개 이상인 구간만).\n\n"
+              + md_table(["정책", "항목", "run", "획득 판", "획득 후 리롤 / AP 우세", "획득 전 초과분 / AD 우세",
+                          "이중차분 / 차이"], seed_rows), "tab_decision_time_seeds.md")
+    tab = md_table(["정책", "증강", "시드", "획득 판", "획득 전 리롤", "(미획득 같은 라운드)", "획득 후 리롤",
                     "(미획득 같은 라운드)", "획득 전 초과분", "이중차분 (후 초과 - 전 초과)"], rows)
     A.save_md("# 결정 시점 기준 조건부 분석\n\n"
               "획득 전 = 그 증강을 처음 보유한 라운드 결정 직전 3개, 획득 후 = 그 결정부터 3개. "
               "괄호 = 같은 run에서 그 증강을 끝내 얻지 못한 판들의 같은 (스테이지, 라운드) 리롤 라인 비율. "
               "초과분 = 획득 판 − 미획득 판. 이중차분 = 획득 후 초과분 − 획득 전 초과분(라운드 추세 제거). "
-              "판 단위로 평균한 뒤 CI(시드 ≥2이면 시드 단위).\n\n" + tab,
+              f"판 단위로 평균한 뒤 CI(시드 ≥2이면 시드 단위; 획득 판이 {MIN_EVENT_GAMES}개 미만인 시드는 제외, "
+              "시드별 값은 tab_decision_time_seeds.md).\n\n" + tab,
               "tab_decision_time.md")
     body.insert(0, "증강: 획득 직전·직후 라운드 결정을 같은 라운드의 미획득 판과 비교한다. 획득 전부터 리롤이 많으면 "
                    "'라인을 먼저 정하고 증강을 골랐다'(역인과), 획득 후에만 늘면 '증강을 보고 라인을 바꿨다'로 읽는다. "
@@ -928,9 +1062,12 @@ def contention_frame(A: Analyzer, e: Ent) -> pd.DataFrame:
             ch = x[cc].astype(int).tolist()
             # 같은 종류의 다른 캐리 유형 = 라인 index의 마지막 비트만 바꾼 것 (index = 종류*2 + AD/AP)
             less = [np.nan if c[i] == c[i ^ 1] else float(c[i] < c[i ^ 1]) for c, i in zip(cnt, ch)]
+            # 고른 종류 안에서 AP 쪽이 더 붐볐나 (동률 NaN) — '덜 붐비는 유형'이 AP 고정 선호로만 설명되는지 확인용
+            ap_more = [np.nan if c[i | 1] == c[i & ~1] else float(c[i | 1] > c[i & ~1]) for c, i in zip(cnt, ch)]
             frames.append(pd.DataFrame({"run": run, "game": x.game.to_numpy(), "cp": label,
                                         "chosen": [c[i] for c, i in zip(cnt, ch)],
-                                        "others": [(sum(c) - c[i]) / 5 for c, i in zip(cnt, ch)], "less": less}))
+                                        "others": [(sum(c) - c[i]) / 5 for c, i in zip(cnt, ch)], "less": less,
+                                        "ap_more": ap_more}))
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
@@ -942,7 +1079,7 @@ def fig_contention(A: Analyzer, agents: list[Ent], bots: list[Ent]) -> None:
     cps = [label for _, label in CONT_CPS]
     fig, axes = plt.subplots(1, 2, figsize=(13, 4.5))
     w = 0.8 / len(data)
-    rows, body = [], []
+    rows, body, cont_split = [], [], []
 
     def get(t, c):
         return t.loc[c] if c in t.index else None
@@ -955,6 +1092,11 @@ def fig_contention(A: Analyzer, agents: list[Ent], bots: list[Ent]) -> None:
         axes[0].scatter(x, [get(ot, c)["mean"] if get(ot, c) is not None else np.nan for c in cps], color="black",
                         marker="_", s=200, zorder=3, label="다른 5개 라인 평균" if k == 0 else None)
         bar_ci(axes[1], x, [get(ls, c) for c in cps], e.color, w, e.label, pct=True)
+        if not e.is_bot:
+            for xi, c in zip(x, cps):
+                seed_dots(axes[0], xi, per_run(f, "chosen", f.cp == c), w)
+                seed_dots(axes[1], xi, per_run(f.dropna(subset=["less"]), "less", f.dropna(subset=["less"]).cp == c),
+                          w, pct=True)
         for c in cps:
             if get(ch, c) is not None:
                 rows.append([e.label, c, int(ch.loc[c, "n_games"]), fmt(ch.loc[c]), fmt(get(ot, c)),
@@ -967,6 +1109,17 @@ def fig_contention(A: Analyzer, agents: list[Ent], bots: list[Ent]) -> None:
             body.append(f"- {e.label}, 5-1 같은 종류 안에서 덜 붐비는 캐리 유형을 고른 비율 {fmt(r, True)} "
                         + ("(50%와 CI가 겹쳐 뚜렷하지 않다)." if abs(r["mean"] - 0.5) <= r["half"]
                            else "(50%와 CI가 겹치지 않는다)."))
+            f51 = f[(f.cp == "5-1")].dropna(subset=["less", "ap_more"])
+            parts = []
+            for side, name in [(1.0, "AP 쪽이 더 붐빌 때(AD를 골라야 덜 붐빔)"), (0.0, "AD 쪽이 더 붐빌 때(AP를 골라야 덜 붐빔)")]:
+                sub = f51[f51.ap_more == side]
+                cnt = sub.groupby("run").size()
+                sub = sub[sub.run.isin(cnt[cnt >= 20].index)]
+                rr = ci_scalar(sub, "less", e.unit) if len(sub) else None
+                parts.append(f"{name} {fmt(rr, True)}")
+                cont_split.append([e.label, name, fmt(rr, True)])
+            body.append(f"  - 붐비는 쪽별로 나누면: " + "; ".join(parts) + ". 두 경우 모두 50%보다 높아야 "
+                        "'한쪽 캐리 유형 고정 선호'가 아니라 경합을 보고 고른 것으로 읽는다.")
     axes[0].set_xticks(range(len(cps)), cps)
     axes[0].set_xlabel("라운드 결정 시점 (그 라운드 이후 첫 라운드 결정)")
     axes[0].set_ylabel("같은 라인(6종)의 다른 생존자 수 (명)")
@@ -978,12 +1131,14 @@ def fig_contention(A: Analyzer, agents: list[Ent], bots: list[Ent]) -> None:
     axes[1].set_ylabel("덜 붐비는 캐리 유형 선택 비율 (%, 동률 제외)")
     axes[1].set_title("같은 라인 종류 안에서 덜 붐비는 AD/AP를 골랐나")
     axes[1].legend(fontsize=7)
-    fig.suptitle("결정 시점 라인 경합 (scripts/eval_contention.py 기록, 95% CI)")
+    fig.suptitle("결정 시점 라인 경합 (scripts/eval_contention.py 기록; 에이전트: 시드 평균 ± 95% CI, 점 = 시드별 값; 봇: 판 단위 CI)")
     fig.tight_layout()
     A.save(fig, "fig_contention.png")
     tab = md_table(["정책", "시점", "판 수", "고른 라인 경합", "다른 5개 라인 평균", "덜 붐비는 유형 선택"], rows)
     A.save_md("# 결정 시점 라인 경합\n\n경합 = 에이전트를 뺀 생존자 중 같은 라인(종류×AD/AP)인 인원. "
-              "기본 로비는 봇 구성이 고정이라 경합 변화 폭이 작다.\n\n" + tab, "tab_contention.md")
+              "기본 로비는 봇 구성이 고정이라 경합 변화 폭이 작다.\n\n" + tab
+              + "\n## 5-1 덜 붐비는 캐리 유형 선택, 붐비는 쪽별 (그 조건 판 20개 이상인 run만)\n\n"
+              + md_table(["정책", "조건", "덜 붐비는 유형 선택"], cont_split), "tab_contention.md")
     body.append("- 기본 로비는 봇 구성이 고정이라 경합이 판마다 크게 달라지지 않는다. 고른 라인의 경합이 낮은 것은 "
                 "고정 전략(예: 봇이 덜 쓰는 캐리 유형)의 결과일 수도 있으므로, 라인 다양성이 있는 정책에서만 적응의 근거로 읽는다.")
     A.section("결정 시점 라인 경합 (fig_contention.png, tab_contention.md)", tab + "\n" + "\n".join(body))
@@ -1030,50 +1185,249 @@ def tab_env_iterations(A: Analyzer, agents: list[Ent], verdicts: dict) -> None:
               "PPO는 매 차수 단일 라인으로 수렴했다(94% → 55% → 100%).")
 
 
-# ------------------------------------------------------------------ 추가 3. PPO 엔트로피 계수별 다양성
+# ------------------------------------------------------------------ 추가 3. PPO 단일 전략 붕괴: 엔트로피·학습률
+def ppo_settings(A: Analyzer) -> list[tuple[str, str, list[str]]]:
+    """(라벨, 색, run 목록): PPO 기본·엔트로피·학습률 변형 + DQN 기본(참고)."""
+    out = []
+    ent = A.select("ppo", vary="ent_coef")
+    for v in sorted(set(ent.ent_coef)):
+        out.append((f"PPO ent {v:g}" + (" (기본)" if np.isclose(v, HP_DEFAULT["ppo"]["ent_coef"]) else ""),
+                    ALGO_COLOR["ppo"], list(ent[np.isclose(ent.ent_coef, v)].run)))
+    lr = A.select("ppo", vary="lr")
+    for v in sorted(set(lr.lr)):
+        if not np.isclose(v, HP_DEFAULT["ppo"]["lr"]):
+            out.append((f"PPO lr {v:g}", "#f9a66c", list(lr[np.isclose(lr.lr, v)].run)))
+    dqn = list(A.select("dqn").run)
+    if dqn:
+        out.append(("DQN 기본 (참고)", ALGO_COLOR["dqn"], dqn))
+    return [o for o in out if o[2]]
+
+
 def fig_ppo_entropy(A: Analyzer) -> None:
-    r = A.select("ppo", vary="ent_coef")
-    vals = sorted(set(r.ent_coef))
     per = []
-    for v in vals:
-        for run in r[np.isclose(r.ent_coef, v)].run:
+    for label, color, runs in ppo_settings(A):
+        for run in runs:
             g = A.read(A.eval_path(run))
             d = A.read(A.eval_path(run).with_name(f"{run}_decisions.csv"))
             if g is None:
                 continue
             g = add_game_cols(g)
-            n_act = d[d.phase == "ROUND"].action.nunique() if d is not None else np.nan
-            per.append({"ent": v, "run": run, "game": 0, "top_line": g.line6.value_counts(normalize=True).iloc[0],
-                        "n_actions": n_act, "placement": g.placement.mean()})
+            vc = g.line6.value_counts(normalize=True)
+            per.append({"setting": label, "color": color, "run": run, "game": 0, "top_line": vc.iloc[0],
+                        "top_name": vc.index[0], "n_lines5": int((vc >= 0.05).sum()),
+                        "n_actions": d[d.phase == "ROUND"].action.nunique() if d is not None else np.nan,
+                        "used_loss": g.used_loss.mean(), "placement": g.placement.mean()})
     df = pd.DataFrame(per)
-    if df.empty or df.ent.nunique() < 2:
-        return A.skip("fig_ppo_entropy", f"평가된 PPO 엔트로피 계수 {0 if df.empty else df.ent.nunique()}개 (2개 이상 필요)")
+    n_ppo = 0 if df.empty else df[df.setting.str.startswith("PPO")].setting.nunique()
+    if n_ppo < 2:
+        return A.skip("fig_ppo_entropy", f"평가된 PPO 설정 {n_ppo}개 (2개 이상 필요)")
+    order = list(dict.fromkeys(df.setting))
+    colors = df.drop_duplicates("setting").set_index("setting").color
     panels = [("top_line", "최다 라인 비율 (%, 6종)", True), ("n_actions", "사용한 라운드 행동 수 (96개 중)", False),
               ("placement", "평균 등수 (낮을수록 좋음)", False)]
-    fig, axes = plt.subplots(1, 3, figsize=(13, 4.2))
+    fig, axes = plt.subplots(1, 3, figsize=(16, 4.8))
     res = {}
     for ax, (v, name, pct) in zip(axes, panels):
-        t = ci_table(df, "ent", v, "seed")
+        t = ci_table(df, "setting", v, "seed").reindex(order)
         res[v] = t
-        bar_ci(ax, range(len(t)), [t.loc[k] for k in t.index], ALGO_COLOR["ppo"], 0.6, pct=pct)
-        ax.set_xticks(range(len(t)), [f"{k:g}" for k in t.index])
-        ax.set_xlabel("엔트로피 계수")
+        for i, s in enumerate(order):
+            bar_ci(ax, [i], [t.loc[s]], colors[s], 0.65, pct=pct)
+            seed_dots(ax, i, df[df.setting == s][v].tolist(), 0.65, pct=pct,
+                      label="시드별 값" if i == 0 and v == "top_line" else None)
+        ax.set_xticks(range(len(order)), order, rotation=30, ha="right", fontsize=8)
         ax.set_ylabel(name)
         ax.set_title(name.split(" (")[0])
-    fig.suptitle("PPO 엔트로피 계수별 라인 다양성과 성적 (run별 1000판 값의 시드 평균 ± 95% CI)")
+    axes[0].set_ylim(0, 105)
+    axes[0].legend(fontsize=7, loc="lower left")
+    axes[2].set_ylim(1, None)
+    axes[2].axhline(4.5, color="#8c8c8c", ls="--", lw=1)
+    fig.suptitle("PPO 설정별 단일 전략 붕괴: 엔트로피 계수·학습률 (run별 1000판 값의 시드 평균 ± 95% CI, 점 = 시드별 값)")
     fig.tight_layout()
     A.save(fig, "fig_ppo_entropy.png")
-    rows = [[f"{k:g}", int(res["placement"].loc[k, "n_units"]), fmt(res["top_line"].loc[k], True),
-             fmt(res["n_actions"].loc[k]), fmt(res["placement"].loc[k])] for k in res["placement"].index]
-    tab = md_table(["엔트로피 계수", "시드", "최다 라인 비율", "라운드 행동 수", "평균 등수"], rows)
-    A.save_md("# PPO 엔트로피 계수별 라인 다양성\n\n" + tab, "tab_ppo_entropy.md")
-    lo, hi = res["top_line"].index.min(), res["top_line"].index.max()
-    body = [tab, f"- 최다 라인 비율, 계수 {hi:g} vs {lo:g}: " + compare(res["top_line"].loc[hi], res["top_line"].loc[lo],
-                                                                f"{hi:g}", f"{lo:g}", pct=True),
-            f"- 평균 등수, 계수 {hi:g} vs {lo:g}: " + compare(res["placement"].loc[hi], res["placement"].loc[lo],
-                                                       f"{hi:g}", f"{lo:g}"),
+    rows = [[s, int(res["placement"].loc[s, "n_units"]), fmt(res["top_line"].loc[s], True), fmt(res["n_actions"].loc[s]),
+             fmt(res["placement"].loc[s])] for s in order]
+    tab = md_table(["설정", "시드", "최다 라인 비율 (6종)", "라운드 행동 수", "평균 등수"], rows)
+    A.save_md("# PPO 설정별 라인 다양성 (참고: DQN 기본)\n\n" + tab, "tab_ppo_entropy.md")
+    run_rows = [[r.setting, r.run, r.top_name, f"{100 * r.top_line:.1f}%", r.n_lines5, r.n_actions,
+                 f"{100 * r.used_loss:.0f}%", f"{r.placement:.3f}"] for r in df.itertuples()]
+    A.save_md("# run별 라인 고정 여부\n\n최다 라인 = 1000판 중 가장 많이 끝난 라인(종류-캐리 유형). "
+              "5% 이상 라인 수 = 판의 5% 이상에서 최종 라인이었던 라인 수.\n\n"
+              + md_table(["설정", "run", "최다 라인", "비율", "5% 이상 라인 수", "라운드 행동 수", "연패 사용 판",
+                          "평균 등수"], run_rows), "tab_ppo_runs.md")
+    ppo = df[df.setting.str.startswith("PPO")]
+    n_fixed = int((ppo.top_line >= 0.95).sum())
+    body = [tab, f"- PPO run {len(ppo)}개 중 {n_fixed}개가 1000판의 95% 이상을 한 라인(6종)으로 끝냈다. 고정된 라인은 시드마다 "
+                 "다르다(" + ", ".join(f"{k} {v}개" for k, v in ppo.top_name.value_counts().items()) + "; tab_ppo_runs.md).",
+            "- 기본 설정 대비 비교: " + "; ".join(
+                f"{s} — 최다 라인 " + compare(res["top_line"].loc[s], res["top_line"].loc[order[0]], s, order[0], pct=True)
+                for s in order[1:] if s.startswith("PPO")),
             "- 3차 파일럿 PPO(계수 0.01)는 단일 라인 100%, 라운드 행동 4개였다(pilot3.md §3)."]
-    A.section("추가 3. PPO 엔트로피 계수 (fig_ppo_entropy.png, tab_ppo_entropy.md)", "\n".join(body))
+    A.section("추가 3. PPO 엔트로피·학습률과 단일 전략 붕괴 (fig_ppo_entropy.png, tab_ppo_entropy.md, tab_ppo_runs.md)",
+              "\n".join(body))
+
+
+# ------------------------------------------------------------------ 추가 4. 증강 선택 (제시됐을 때 고른 비율)
+AUG_ROUNDS = [("21", 2, 1), ("32", 3, 2), ("42", 4, 2)]
+AUG_NAMES = [a.name for a in AUGMENTS]
+
+
+def augment_frame(A: Analyzer, e: Ent) -> pd.DataFrame:
+    """제시 1건당 1행(run, game, stage, round, aug, picked, cur_kind). 출처: <eval>/<run>__augments.csv
+    (scripts/eval_augments.py). cur_kind = 그 증강 결정 시점의 현재 라인 종류(결정 로그 AUGMENT 행의 line // 2)."""
+    frames = []
+    for run in e.runs:
+        p = A.eval_dir / (f"bot_{run}__augments.csv" if e.is_bot else f"{run}__augments.csv")
+        g = A.read(p)
+        if g is None:
+            continue
+        dp = A.eval_dir / (f"bot_{run}_decisions.csv" if e.is_bot else f"{run}_decisions.csv")
+        dec = A.read(dp)
+        cur = None
+        if dec is not None:
+            cur = dec[dec.phase == "AUGMENT"][["game", "stage", "round", "line"]].copy()
+            cur["cur_kind"] = cur.line.map(lambda x: LINES[int(x) // 2] if not pd.isna(x) else np.nan)
+        for k, s, r in AUG_ROUNDS:
+            x = g[g[f"chosen_{k}"].notna() & (g[f"chosen_{k}"].astype(str) != "")]
+            f = pd.DataFrame({"run": run, "game": x.game.to_numpy(), "stage": s, "round": r,
+                              "aug": x[f"offers_{k}"].str.split(";").to_numpy(), "chosen": x[f"chosen_{k}"].to_numpy()})
+            f = f.explode("aug")
+            f["picked"] = (f.aug == f.chosen).astype(float)
+            if cur is not None:
+                f = f.merge(cur[["game", "stage", "round", "cur_kind"]], on=["game", "stage", "round"], how="left")
+            else:
+                f["cur_kind"] = np.nan
+            frames.append(f.drop(columns="chosen"))
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def fig_augment_choice(A: Analyzer, agents: list[Ent], bots: list[Ent]) -> None:
+    data = [(e, augment_frame(A, e)) for e in agents + [b for b in bots if b.key != "bot_random"]]
+    data = [(e, f) for e, f in data if len(f)]
+    ag = [(e, f) for e, f in data if not e.is_bot]
+    if not ag:
+        return A.skip("fig_augment_choice", "증강 제시 기록 없음 (<run>__augments.csv — scripts/eval_augments.py로 생성)")
+    fig, axes = plt.subplots(2, 1, figsize=(15, 10), gridspec_kw={"height_ratios": [1, 1.25]})
+    w = 0.8 / len(ag)
+    res, body = {}, []
+    for k, (e, f) in enumerate(ag):
+        t = ci_table(f, "aug", "picked", e.unit).reindex(AUG_NAMES)
+        res[e.key] = t
+        x = np.arange(len(AUG_NAMES)) + (k - (len(ag) - 1) / 2) * w
+        bar_ci(axes[0], x, [t.loc[a] if not pd.isna(t.loc[a, "mean"]) else None for a in AUG_NAMES], e.color, w,
+               e.label, pct=True)
+        for i, a in enumerate(AUG_NAMES):
+            seed_dots(axes[0], x[i], per_run(f, "picked", f.aug == a), w, pct=True,
+                      label="시드별 값" if (i, k) == (0, 0) else None)
+    axes[0].axhline(100 / 3, color="#8c8c8c", ls="--", lw=1, label="무작위 선택 (33%)")
+    axes[0].set_xticks(range(len(AUG_NAMES)), AUG_NAMES, rotation=30, ha="right")
+    axes[0].set_ylabel("제시됐을 때 고른 비율 (%)")
+    axes[0].set_ylim(0, 105)
+    axes[0].set_title("증강별 선택률 (제시 3개 중 고른 비율, 시드 평균 ± 95% CI, 점 = 시드별 값)", pad=24)
+    axes[0].legend(fontsize=8, ncol=4, loc="lower center", bbox_to_anchor=(0.5, 1.0))
+    # 시드별 히트맵 (+ 봇 참고)
+    rows, labels = [], []
+    for e, f in data:
+        m = f.groupby(["run", "aug"]).picked.mean().unstack().reindex(columns=AUG_NAMES)
+        for run in e.runs:
+            if run in m.index:
+                rows.append(m.loc[run].to_numpy(dtype=float))
+                labels.append(e.label if e.is_bot else f"{e.label} {run.split('_')[2]}")
+    mat = np.array(rows) * 100
+    im = axes[1].imshow(mat, cmap="Blues", vmin=0, vmax=100, aspect="auto")
+    for (i, j), v in np.ndenumerate(mat):
+        if not np.isnan(v):
+            axes[1].text(j, i, f"{v:.0f}", ha="center", va="center", fontsize=7,
+                         color="white" if v > 60 else "#222222")
+    axes[1].set_xticks(range(len(AUG_NAMES)), AUG_NAMES, rotation=30, ha="right")
+    axes[1].set_yticks(range(len(labels)), labels, fontsize=8)
+    axes[1].grid(False)
+    axes[1].set_title("run별 선택률 (%) — 행 = 시드(에이전트) 또는 봇(참고)")
+    fig.colorbar(im, ax=axes[1], fraction=0.02, pad=0.01, label="선택률 (%)")
+    fig.suptitle("증강 선택: 제시됐을 때 고른 비율 (기본 로비 1000판, scripts/eval_augments.py 기록)")
+    fig.tight_layout()
+    A.save(fig, "fig_augment_choice.png")
+    # 표: 알고리즘(시드 CI) + 봇(판 단위)
+    hdr = ["증강"] + [e.label for e, _ in data]
+    tabs = {e.key: ci_table(f, "aug", "picked", e.unit).reindex(AUG_NAMES) for e, f in data}
+    rows_md = [[a] + [fmt(tabs[e.key].loc[a], True) if not pd.isna(tabs[e.key].loc[a, "mean"]) else "—"
+                      for e, _ in data] for a in AUG_NAMES]
+    tab = md_table(hdr, rows_md)
+    seed_tab = md_table(["run"] + AUG_NAMES, [[l] + [f"{v:.0f}" if not np.isnan(v) else "—" for v in r]
+                                              for l, r in zip(labels, mat)])
+    A.save_md("# 증강 선택률 (제시됐을 때 고른 비율)\n\n에이전트: 시드 평균 ± 95% CI, 봇: 판 단위 CI. "
+              "무작위로 고르면 33%.\n\n" + tab + "\n## run별 선택률 (%)\n\n" + seed_tab, "tab_augment_choice.md")
+    # 현재 라인 종류별 리롤 증강 선택률 (라인 → 증강 방향 확인)
+    cond_rows = []
+    for e, f in ag:
+        for a in ["리롤 도우미", "리롤 뭉치"]:
+            fa = f[f.aug == a].dropna(subset=["cur_kind"]).assign(is_rr=lambda x: x.cur_kind == "reroll")
+            cells = []
+            for flag in [True, False]:
+                sub = fa[fa.is_rr == flag]
+                cnt = sub.groupby("run").size()
+                keep = cnt[cnt >= 20].index
+                r = ci_scalar(sub[sub.run.isin(keep)], "picked", e.unit) if len(keep) else None
+                cells.append((r, int(cnt.sum()), len(keep)))
+            # 시드 안에서 짝지은 차이 (리롤 라인일 때 − 아닐 때), 두 조건 모두 제시 20회 이상인 시드만
+            pr = fa.groupby(["run", "is_rr"]).picked.agg(["mean", "size"]).unstack()
+            ok = pr[(pr["size"] >= 20).all(axis=1)] if len(pr.columns) == 4 else pr.iloc[0:0]
+            pdiff = pd.DataFrame({"run": ok.index, "game": 0,
+                                  "d": (ok["mean"][True] - ok["mean"][False]).to_numpy() if len(ok) else []})
+            dcell = (fmt(ci_scalar(pdiff, "d", "seed" if len(pdiff) >= 2 else "game"), True)
+                     + f" (시드 {len(pdiff)}개 중 {int((pdiff.d > 0).sum())}개 양수)") if len(pdiff) else "—"
+            cond_rows.append([e.label, a] + [f"{fmt(r, True)} ({n}회, 시드 {ns})" if r is not None else f"— ({n}회)"
+                                             for r, n, ns in cells] + [dcell])
+            seeds = f[f.aug == a].groupby("run").picked.agg(["mean", "size"])
+            zero = [f"{run.split('_')[2]}" for run, s in seeds.iterrows() if s["mean"] == 0 and s["size"] >= 20]
+            body.append(f"- {e.label}, {a}: 제시됐을 때 선택률 {fmt(res[e.key].loc[a], True)}; 시드별 "
+                        + ", ".join(f"{run.split('_')[2]} {100 * s['mean']:.0f}% ({int(s['size'])}회)"
+                                    for run, s in seeds.iterrows())
+                        + (f". 제시 20회 이상인데 한 번도 고르지 않은 시드: {', '.join(zero)}." if zero else "."))
+    ctab = md_table(["정책", "증강", "현재 라인 = 리롤일 때 선택률", "현재 라인 ≠ 리롤일 때 선택률",
+                     "시드별 차이 (= − ≠)"], cond_rows)
+    A.save_md("# 현재 라인 종류별 리롤 증강 선택률\n\n현재 라인 = 증강 결정 시점의 라인(직전 라운드 결정). "
+              "시드 CI에는 그 조건에서 제시 20회 이상인 시드만 넣는다.\n\n" + ctab, "tab_augment_by_line.md")
+    for e, _ in ag:
+        t = res[e.key].dropna(subset=["mean"]).sort_values("mean", ascending=False)
+        body.append(f"- {e.label} 선택률 상위 3: " + ", ".join(f"{a} {fmt(t.loc[a], True)}" for a in t.index[:3])
+                    + "; 하위 3: " + ", ".join(f"{a} {fmt(t.loc[a], True)}" for a in t.index[-3:]) + ".")
+    A.section("추가 4. 증강 선택 (fig_augment_choice.png, tab_augment_choice.md, tab_augment_by_line.md)",
+              tab + "\n" + ctab + "\n" + "\n".join(body))
+
+
+# ------------------------------------------------------------------ 추가 5. 모든 조건의 경합 요약
+def tab_contention_all(A: Analyzer) -> None:
+    rows = []
+    keys = A.runs.assign(tag=A.runs.run.str.replace(r"^.*?_s\d+_", "", regex=True)).groupby(["group", "algo", "tag"],
+                                                                                          sort=False)
+    for (grp, algo, tag), r in keys:
+        e = A.ent(f"{grp}_{algo}_{tag}", f"{grp} {ALGO_KO[algo]} {tag}", None, list(r.run))
+        if e is None:
+            continue
+        f = contention_frame(A, e)
+        if f.empty:
+            continue
+        f = f[f.cp == "5-1"]
+        d = f.assign(diff=f.chosen - f.others)
+        rows.append([e.label, len(e.runs), fmt(ci_scalar(f, "chosen", e.unit)), fmt(ci_scalar(f, "others", e.unit)),
+                     fmt(ci_scalar(d, "diff", e.unit)), fmt(ci_scalar(f.dropna(subset=["less"]), "less", e.unit), True)])
+    for b in BOTS:
+        e = A.ent(f"bot_{b}", BOT_KO[b], None, [b], is_bot=True)
+        f = contention_frame(A, e) if e else pd.DataFrame()
+        if len(f):
+            f = f[f.cp == "5-1"]
+            d = f.assign(diff=f.chosen - f.others)
+            rows.append([e.label + " (봇)", 1, fmt(ci_scalar(f, "chosen", "game")), fmt(ci_scalar(f, "others", "game")),
+                         fmt(ci_scalar(d, "diff", "game")),
+                         fmt(ci_scalar(f.dropna(subset=["less"]), "less", "game"), True)])
+    if not rows:
+        return A.skip("tab_contention_all", "경합 기록 없음")
+    tab = md_table(["조건", "시드", "5-1 고른 라인 경합", "다른 5개 라인 평균", "차이 (고른 − 다른)",
+                    "덜 붐비는 캐리 유형 선택"], rows)
+    A.save_md("# 모든 조건의 5-1 라인 경합 (기본 로비 1000판)\n\n시드 ≥2이면 시드 평균 ± 95% CI, 봇은 판 단위 CI. "
+              "기본 로비는 봇 구성이 고정이라, 고정 전략(예: 봇이 덜 쓰는 캐리 유형)만으로도 경합이 낮게 나올 수 있다.\n\n" + tab,
+              "tab_contention_all.md")
+    A.section("추가 5. 모든 조건의 라인 경합 (tab_contention_all.md)", tab)
 
 
 # ------------------------------------------------------------------ 요약
@@ -1089,12 +1443,22 @@ def write_summary(A: Analyzer, verdicts: dict) -> None:
     if verdicts:
         lines += ["## 판정 초안: 증강에 맞춰 운영을 바꾸는가", ""]
         lines += [f"- {ALGO_KO.get(k, k)}, {aug}: {v}" for (k, aug), v in verdicts.items()]
-        lines += ["- 한계: 증강 제시 목록은 로그에 없어 '제시됐지만 고르지 않은' 경우를 볼 수 없다. 경합은 evaluate.py 결정 로그에 없어 scripts/eval_contention.py 결과(<run>__contention.csv)가 있을 때만 분석한다.", ""]
+        lines += ["- 한계: 증강 제시 목록·경합은 evaluate.py 결정 로그에 없어 scripts/eval_augments.py(<run>__augments.csv)·"
+                  "scripts/eval_contention.py(<run>__contention.csv) 결과가 있을 때만 분석한다.", ""]
     lines += A.sections
     lines += ["## 생성물", "", ", ".join(A.outputs) or "없음", "", "## 로그 (건너뛴 분석 포함)", ""]
     lines += [f"- {m}" for m in A.logs]
+    # 사람이 다듬은 해석(MANUAL_BEGIN~MANUAL_END)은 다시 생성해도 맨 위에 보존한다.
+    manual = ""
+    if A.summary_path.exists():
+        old = A.summary_path.read_text(encoding="utf-8")
+        if MANUAL_BEGIN in old and MANUAL_END in old:
+            manual = old[old.index(MANUAL_BEGIN):old.index(MANUAL_END) + len(MANUAL_END)] + "\n\n---\n\n"
     A.summary_path.parent.mkdir(parents=True, exist_ok=True)
-    A.summary_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    A.summary_path.write_text(manual + "\n".join(lines) + "\n", encoding="utf-8")
+
+
+MANUAL_BEGIN, MANUAL_END = "<!-- 수동 해석 시작 -->", "<!-- 수동 해석 끝 -->"
 
 
 def main(argv=None) -> int:
@@ -1121,8 +1485,10 @@ def main(argv=None) -> int:
     fig_level_timeline(A, agents, bots)
     verdicts = fig_decision_time_conditioning(A, agents)
     fig_contention(A, agents, bots)
+    tab_contention_all(A)
     tab_env_iterations(A, agents, verdicts)
     fig_ppo_entropy(A)
+    fig_augment_choice(A, agents, bots)
     write_summary(A, verdicts)
     print(f"[analyze] {len(A.outputs)}개 생성 → {A.out_dir}, 요약 → {A.summary_path}")
     return 0
