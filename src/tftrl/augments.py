@@ -39,7 +39,7 @@ def _t(*names: str) -> frozenset[str]:
 # tags: 성격(econ/combat/hybrid) + 라인 선호 태그(reroll/highvalue) + 특수(emblem: 시너지 단계 +1)
 AUGMENTS: list[Augment] = [
     Augment(0, "목돈", gold_now=18, tags=_t("econ")),
-    Augment(1, "급성장", xp_now=20, tags=_t("econ")),
+    Augment(1, "급성장", xp_now=16, tags=_t("econ")),  # Task 6: 20 → 16 (시뮬레이터에선 XP가 골드보다 가치가 큼)
     Augment(2, "이자 확장", interest_cap_bonus=2, tags=_t("econ")),
     Augment(3, "금고", gold_per_round=1, tags=_t("econ")),
     Augment(4, "재료 꾸러미", components_now=2, tags=_t("combat")),

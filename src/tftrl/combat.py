@@ -22,7 +22,7 @@ def _round_half_up(x: float) -> int:
 
 def loss_damage(stage: int, p_win: float, p_lose: float, winner_level: int) -> int:
     ratio = (p_win - p_lose) / p_win if p_win > 0 else 0.0
-    ratio = min(1.0, max(0.0, ratio))
+    ratio = min(1.0, max(0.0, ratio)) ** config.LOSS_RATIO_EXP
     return config.STAGE_DAMAGE[stage] + max(1, _round_half_up(winner_level * ratio))
 
 
