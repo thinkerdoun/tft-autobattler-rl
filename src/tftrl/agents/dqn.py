@@ -144,10 +144,9 @@ class DQNAgent:
                 while update_debt >= 1.0:
                     losses.append(self.update()["loss"])
                     update_debt -= 1.0
-            if step >= next_log:
+            if step >= next_log or step >= cfg.total_steps:  # 주기 로그 + 마지막 로그 1회
                 log()
                 next_log += cfg.log_interval
-        log()
 
     def save(self, path) -> None:
         torch.save({"online": self.online.state_dict(), "target": self.target.state_dict(),
