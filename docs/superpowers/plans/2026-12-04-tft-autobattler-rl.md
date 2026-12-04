@@ -481,6 +481,23 @@ def test_invalid_action_raises():
 - [ ] **Step 4:** `uv run pytest -q` 전체 통과 → 커밋 `feat: meta bot (fast high-value) + rebalance` → push.
 - [ ] **Step 5:** 2차 파일럿: PPO 3M, DQN 3M (seed 0, n_envs 8, default 로비)를 동시에 실행 → 1000판 평가(새 default 로비) + 봇 5종 기준선 + 1차 파일럿과 같은 행동 요약 표(라인 분포, 연패, 4-1 레벨, 리롤 뭉치 시 리롤 라인 비율, 증강 등급별 등수, 다른 플레이어 경합 수에 따른 라인 선택). `results/pilot2.md`에 1차 대비 비교와 판정("단일 라인 ≤ 70%인가, 조건부 행동이 생겼나")을 적고 커밋·push. 판정이 나빠도 본 실험으로 진행하며, 결과를 그대로 보고한다.
 
+### Task 11c: 보드 파워 v3 + 재밸런스 + 3차 파일럿 [opus] (spec §10.0b)
+
+**Files:**
+- Modify: `src/tftrl/board.py` (`board_power` v3), `src/tftrl/config.py`, `tests/test_board.py`, 필요한 다른 테스트 기대값, `results/balance_report.md` ("3차 밸런스(보드 파워 v3)" 절 추가)
+- Create: `results/pilot3.md`
+
+- [ ] **Step 1: 실패 테스트** (`tests/test_board.py`에 추가, 기존 v2 전제 테스트는 v3에 맞게 갱신):
+  - `test_level_does_not_add_power`: 같은 기물·아이템·증강에서 레벨만 7→9로 바꿔도 `board_power` 동일.
+  - `test_completed_reroll_strong_at_level7`: 리롤 라인 캐리 3성 + 딱 맞는 아이템 3개 + 전열 2성, L7 파워 ≥ 4코 라인 캐리 2성 + 딱 맞는 아이템 3개 + 전열 2성, L8 파워 × 0.9.
+  - `test_item_mismatch_penalty`: 같은 보드에서 캐리 아이템이 전부 "안 맞음"이면 "딱 맞음" 대비 파워 ≤ 0.6배.
+  - `test_unfinished_line_weak`: 리롤 라인 캐리 1성(사본 1–2)이면 3성 대비 ≤ 0.35배.
+  - `test_highvalue_ceiling`: 고밸류 완성(5코 캐리 2성 + 딱 맞는 아이템 3) 파워 > 완성 리롤 파워.
+  - `test_filler_capped`: 덱 밖 기물을 아무리 많이 가져도 보조 기물 항 ≤ 설정 상한.
+- [ ] **Step 2:** 실패 확인 → **Step 3:** `board_power` v3 구현 (spec §10.0b 공식; CC 탱커 상대 파워 감소·loss_mode ×0.5·`power_noise`·증강 효과는 유지) → **Step 4:** `uv run pytest -q` 전체 통과.
+- [ ] **Step 5:** 밸런스 재검증 (Task 11b의 새 DEFAULT_LOBBY와 게이트 그대로: 봇 4종 평균 등수 [4.0, 5.0], 최고–최저 ≤ 0.6, 최대 6회). 조건별 최적 라인 표 필수 — **서로 다른 조건에서 서로 다른 라인이 최적**이어야 함(최소 3개 라인이 각각 한 조건 이상에서 최적이 되는 것이 목표). 게임 길이·k 민감도도 다시 낸다. 커밋 `feat: board power v3 (no unit-count power) + rebalance` → push.
+- [ ] **Step 6:** 3차 파일럿: PPO 3M, DQN 3M (seed 0, n_envs 8, 새 default 로비) 동시 실행 → 1000판 평가 + 봇 기준선 + pilot2와 같은 행동 요약 표 + **조건별 라인 선택표**(보유 재료 AD/AP 비율, 리롤 도우미/리롤 뭉치/이자 확장 보유 여부, 다른 플레이어 경합 수별 최종 라인 분포). `results/pilot3.md`에 1·2차 대비 판정을 적고 커밋·push.
+
 ### Task 11: 실험 실행·감시 [opus]
 
 **Files:**
