@@ -146,13 +146,14 @@ def test_outputs_created(fake):
                 "fig_lossstreak_by_early_power.png", "fig_level_timeline.png", "fig_decision_time_conditioning.png",
                 "tab_decision_time.md", "tab_env_iterations.md", "fig_ppo_entropy.png", "tab_ppo_entropy.md",
                 "fig_contention.png", "tab_contention.md", "tab_contention_all.md", "tab_decision_time_seeds.md",
-                "tab_ppo_runs.md", "fig_augment_choice.png", "tab_augment_choice.md", "tab_augment_by_line.md"]
+                "tab_ppo_runs.md", "fig_augment_choice.png", "tab_augment_choice.md", "tab_augment_by_line.md",
+                "tab_loss_streak.md", "tab_stat_tests.md", "tab_contention_material.md"]
     for name in expected:
         p = fake["out"] / name
         assert p.exists() and p.stat().st_size > 0, name
     text = fake["summary"].read_text(encoding="utf-8")
     for head in ["## 메인 결과", "## 보상 비교", "## 추가 1. 결정 시점", "## 추가 2. 환경 반복", "## 추가 3. PPO 엔트로피",
-                 "## 판정 초안"]:
+                 "## 판정 초안", "## 추가 7. 통계 검정"]:
         assert head in text, head
 
 
@@ -174,6 +175,17 @@ def test_main_table_ci_is_seed_mean(fake):
     tab = (fake["out"] / "tab_main.md").read_text(encoding="utf-8")
     assert f"| DQN | 2 run / 240판 | {m:.3f} ± {h:.3f} |" in tab
     assert f"| PPO | 1 run / 120판 | {pm:.3f} ± {ph:.3f} |" in tab
+
+
+def test_stat_tests_paired_vs_bot(fake):
+    """짝지은 비교: run별 (정책 − 봇) 판별 차이 평균 → 시드 간 t. 표의 DQN − 빠른고밸류봇 행이 직접 계산과 같다."""
+    bot = pd.read_csv(fake["eval"] / "bot_fasthv.csv").set_index("game").placement
+    per = [(pd.read_csv(fake["eval"] / f"main_dqn_s{s}_ranker.csv").set_index("game").placement - bot).mean()
+           for s in (0, 1)]
+    m, h = mean_ci(per)
+    tab = (fake["out"] / "tab_stat_tests.md").read_text(encoding="utf-8")
+    assert f"| DQN − 빠른고밸류봇 | 평균 등수 | 같은 판 짝지은 차이, 시드 간 t | 시드 2 × 120판 | {m:+.3f} ± {h:.3f}등 |" in tab
+    assert "Holm" in tab
 
 
 def test_ci_table_units():
@@ -199,15 +211,40 @@ def test_event_study_did():
     assert s["n_games"] == 25
     assert s["before"]["excess"]["mean"] == pytest.approx(0.0)
     assert s["jump"]["mean"] == pytest.approx(1.0)
-    assert "역인과 아님" in an.judge_event(s)
+    assert "증강을 보고 라인을 바꾼" in an.judge_event(s)
+    assert "역인과 아님" not in an.judge_event(s)
 
 
 def test_compare_wording():
-    a = pd.Series({"mean": 0.5, "half": 0.1, "n_units": 5})
-    b = pd.Series({"mean": 0.45, "half": 0.1, "n_units": 5})
-    c = pd.Series({"mean": 0.1, "half": 0.05, "n_units": 5})
-    assert "뚜렷하지 않다" in an.compare(a, b, "A", "B", pct=True)
+    """CI 겹침이 아니라 Welch t: 겹치지만 p < 0.05인 경우도 차이로 판정하고, p ≥ 0.05는 '검출되지 않음'."""
+    def row(vals):
+        m, h = mean_ci(vals)
+        return pd.Series({"mean": m, "half": h, "n_units": len(vals), "n_games": 1000 * len(vals),
+                          "sd": float(np.std(vals, ddof=1))})
+    a, b = row([0.5, 0.52, 0.48, 0.51, 0.49]), row([0.45, 0.55, 0.40, 0.60, 0.50])
+    c = row([0.10, 0.12, 0.08, 0.11, 0.09])
+    assert "검출되지 않는다" in an.compare(a, b, "A", "B", pct=True)
     assert "A 쪽이 더 높다" in an.compare(a, c, "A", "C", pct=True)
+    assert "시드 단위" in an.compare(a, c, "A", "C", pct=True)
+    # CI는 겹치지만 Welch p < 0.05 (DQN lr 1e-4 vs 3e-4와 같은 모양)
+    d, e = row([3.42, 3.29, 3.74, 3.71, 3.60]), row([4.05, 3.90, 4.14])
+    assert abs(d["mean"] - e["mean"]) <= d["half"] + e["half"]
+    assert "기본 쪽이 더 높다" not in an.compare(d, e, "기본", "3e-4") and "3e-4 쪽이 더 높다" in an.compare(d, e, "기본", "3e-4")
+
+
+def test_loss_cols_counts_pvp_only(tmp_path):
+    """연패 운영: PvE 라운드(스테이지 1, x-7) 선택은 PvP 지표에서 빠지고 참고 열(n_loss_mode_rounds)에는 남는다."""
+    dec = pd.DataFrame({"game": [0] * 5 + [1] * 2, "stage": [1, 2, 2, 3, 3, 2, 2], "round": [2, 1, 7, 2, 7, 1, 2],
+                        "phase": "ROUND", "chosen_loss_mode": [1, 1, 1, 0, 1, 0, 0]})
+    dec.to_csv(tmp_path / "r_decisions.csv", index=False)
+    games = pd.DataFrame({"run": "r", "game": [0, 1], "placement": [3, 4], "n_loss_mode_rounds": [4, 0],
+                          "final_line": "reroll", "final_dmg": "AD"})
+    A = an.Analyzer.__new__(an.Analyzer)
+    A.eval_dir, A._csv, A.logs = tmp_path, {}, []
+    e = an.Ent("dqn", "DQN", "#000", ["r"], games)
+    g = an.loss_cols(A, e).set_index("game")
+    assert g.n_loss_pvp.tolist() == [1.0, 0.0] and g.n_loss_pve.tolist() == [3.0, 0.0]
+    assert g.used_loss_pvp.tolist() == [1.0, 0.0] and g.used_loss.tolist() == [1.0, 0.0]
 
 
 def test_contention_merged(fake):
