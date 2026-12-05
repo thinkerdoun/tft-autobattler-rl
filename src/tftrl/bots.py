@@ -204,8 +204,15 @@ class AdaptiveBot(_LineBot):
         return self._line_bots[line // 2]._round(p, ctx["stage"], ctx["round"], line % 2, mask)
 
 
+class AdaptiveRv2Bot(AdaptiveBot):
+    """보고서의 주 사람 규칙 기준선: 검토 rv2의 200판 스크래치 규칙. AdaptiveBot에서 종류 규칙만 줄인다
+    (리롤 도우미 → 리롤, 그 외 4코; 리롤 뭉치·이자 확장·큰 그림 규칙 없음). 캐리·경합·레벨·증강 선택은 AdaptiveBot과 같다."""
+    REROLL_AUGS = frozenset({"리롤 도우미"})
+    HIGHVALUE_AUGS = frozenset()
+
+
 BOT_TYPES = {"reroll": RerollBot, "fourcost": FourCostBot, "highvalue": HighValueBot, "fasthv": FastHighValueBot,
-             "random": RandomBot, "adaptive": AdaptiveBot}
+             "random": RandomBot, "adaptive": AdaptiveBot, "adaptive_rv2": AdaptiveRv2Bot}
 LINE_BOT_NAMES = ["reroll", "fourcost", "highvalue", "fasthv"]
 # 2차 기본 로비 (spec §10.0): 랜덤봇 제외, 지배 전략(fasthv)을 두 명이 쓰는 메타
 DEFAULT_LOBBY = ["reroll", "reroll", "fourcost", "fourcost", "highvalue", "fasthv", "fasthv"]

@@ -229,3 +229,35 @@ def test_adaptive_masked_full_games():
         agent.bot.lobby = lob
         lob.run_to_end()
         assert agent.n > 0 and sorted(lob.placements().values()) == list(range(1, 9))
+
+
+def test_adaptive_rv2_rules():
+    from tftrl.bots import BOT_TYPES, AdaptiveBot, AdaptiveRv2Bot
+    assert BOT_TYPES["adaptive_rv2"] is AdaptiveRv2Bot and BOT_TYPES["adaptive"] is AdaptiveBot
+    p = PlayerState(pid=0)
+    bot = AdaptiveRv2Bot(_FakeLobby([p] + _others([])))
+    for names, kind in [((), 1), (("리롤 도우미",), 0), (("리롤 뭉치",), 1), (("이자 확장",), 1), (("큰 그림",), 1)]:
+        p.augments = _held(*names)
+        assert bot.choose_line(p) // 2 == kind, names
+    p.augments = _held("이자 확장")
+    assert AdaptiveBot(bot.lobby).choose_line(p) // 2 == 2  # 기존 adaptive 규칙은 그대로
+
+
+def test_adaptive_rv2_masked_full_games():
+    from tftrl.bots import AdaptiveRv2Bot
+
+    class _Checked(AdaptiveRv2Bot):
+        n = 0
+
+        def act(self, phase, p, ctx, mask, rng):
+            a = super().act(phase, p, ctx, mask, rng)
+            assert mask[a]
+            self.n += 1
+            return a
+
+    for g in range(20):
+        agent = _Checked()
+        lob = Lobby([agent] + make_bots(DEFAULT_LOBBY), np.random.default_rng([13, g]))
+        agent.lobby = lob
+        lob.run_to_end()
+        assert agent.n > 0 and sorted(lob.placements().values()) == list(range(1, 9))

@@ -14,8 +14,9 @@ A4 개입: main DQN·PPO 5시드 각각이 기본 로비에서 직접 둔 판(se
 지표: greedy 선택 비율 변화(두 알고리즘 공통), PPO는 정책 확률 질량 변화, DQN은 Q값 차이(목표 라인 쪽 최대 Q − 나머지 최대 Q) 변화.
 시드 안 CI는 판 단위(같은 판의 상태를 판 평균으로 묶음), 시드 간 CI는 시드 5개 t-분포.
 
-A5: AdaptiveBot(bots.py)을 기본 로비 0번 자리에 두고 1000판(--seed 12345, 판 g의 시드 = seed + g)을 평가해
-results/eval/bot_adaptive{.csv,_decisions.csv,__contention.csv}를 쓰고, 같은 판의 main DQN 5시드와 짝지어 비교한다.
+A5: 적응형 봇 두 개(bots.py `adaptive_rv2` = 주 기준선, `adaptive` = 과제 규칙)를 기본 로비 0번 자리에 두고 각각 1000판
+(--seed 12345, 판 g의 시드 = seed + g)을 평가해 results/eval/bot_<이름>{.csv,_decisions.csv,__contention.csv}를 쓰고
+(CSV가 이미 있으면 재사용, --rerun-adaptive면 다시 계산), 같은 판의 main DQN 5시드와 짝지어 비교한다.
 evaluate.py의 `bot:<name>`은 봇에 로비를 넘기지 않으므로(AdaptiveBot은 경합 계산에 로비가 필요) 여기서 평가 루프
 (evaluate.play_games)와 경합 기록(eval_contention의 래퍼)을 재사용한다.
 """
@@ -32,7 +33,7 @@ import eval_contention as ec  # noqa: E402
 import evaluate as ev  # noqa: E402
 from tftrl.actions import ACTION_DIM, Phase, decode_round  # noqa: E402
 from tftrl.augments import AUGMENT_BY_NAME, tier_mult  # noqa: E402
-from tftrl.bots import AdaptiveBot  # noqa: E402
+from tftrl.bots import BOT_TYPES  # noqa: E402
 from tftrl.env import OBS_SLICES  # noqa: E402
 from tftrl.items import Component  # noqa: E402
 from tftrl.lobby import Lobby  # noqa: E402
@@ -257,15 +258,11 @@ def run_a4(n_games: int, seed: int) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------ A5: 적응형 봇 평가
-class Rv2AdaptiveBot(AdaptiveBot):
-    """비교용 변형(커밋된 봇 규칙은 바꾸지 않음): 검토 rv2의 200판 스크래치 규칙처럼 리롤 도우미 → 리롤, 그 외 4코.
-    리롤 뭉치·이자 확장·큰 그림 규칙만 뺀다. 결과는 메모리에서만 쓰고 CSV로 남기지 않는다."""
-    REROLL_AUGS = frozenset({"리롤 도우미"})
-    HIGHVALUE_AUGS = frozenset()
+ADAPTIVE_BOTS = ["adaptive_rv2", "adaptive"]  # 앞쪽이 보고서의 주 사람 규칙 기준선
 
 
-def adaptive_policy(bot=None):
-    bot = AdaptiveBot() if bot is None else bot
+def adaptive_policy(name: str = "adaptive"):
+    bot = BOT_TYPES[name]()
 
     def act(envs, obs, masks):
         out = []
@@ -276,25 +273,26 @@ def adaptive_policy(bot=None):
     return act
 
 
-def run_adaptive(games: int, seed: int, out_dir: Path) -> None:
-    """evaluate.py와 같은 판 집합으로 평가. 경합 기록 래퍼를 켠 채 한 번만 돌린다(기록만 추가, 등수 불변)."""
+def run_adaptive(name: str, games: int, seed: int, out_dir: Path) -> None:
+    """evaluate.py와 같은 판 집합으로 평가. 경합 기록 래퍼를 켠 채 한 번만 돌린다(기록만 추가, 등수 불변).
+    → results/eval/bot_<name>{.csv,_decisions.csv,__contention.csv}"""
     Lobby.apply_agent_action, ev.game_row = ec._apply, ec._row
     try:
-        rows, decisions = ev.play_games(adaptive_policy(), games, seed, {"lobby": "default"}, batch=32)
+        rows, decisions = ev.play_games(adaptive_policy(name), games, seed, {"lobby": "default"}, batch=32)
     finally:
         Lobby.apply_agent_action, ev.game_row = ec._orig_apply, ec._orig_row
-    out = out_dir / "bot_adaptive.csv"
+    out = out_dir / f"bot_{name}.csv"
     with CSVLogger(out, ev.GAME_FIELDS) as w:
         for r in rows:
             w.log({k: r[k] for k in ev.GAME_FIELDS})
-    with CSVLogger(out_dir / "bot_adaptive_decisions.csv", ev.DECISION_FIELDS) as w:
+    with CSVLogger(out_dir / f"bot_{name}_decisions.csv", ev.DECISION_FIELDS) as w:
         for r in decisions:
             w.log(r)
-    with CSVLogger(out_dir / "bot_adaptive__contention.csv", ec.FIELDS) as w:
+    with CSVLogger(out_dir / f"bot_{name}__contention.csv", ec.FIELDS) as w:
         for r in rows:
             w.log({k: r[k] for k in ec.FIELDS})
     s = ev.summarize(rows)
-    print(f"bot:adaptive on default: {games} games, mean placement {s['mean_placement']:.3f} -> {out}")
+    print(f"bot:{name} on default: {games} games, mean placement {s['mean_placement']:.3f} -> {out}")
 
 
 def paired_vs_dqn(eval_dir: Path, ad: pd.DataFrame) -> pd.DataFrame:
@@ -448,69 +446,66 @@ def make_figure(df: pd.DataFrame, across: pd.DataFrame, path: Path) -> None:
     plt.close(fig)
 
 
-def adaptive_section(eval_dir: Path, variant: pd.DataFrame) -> str:
-    ad = pd.read_csv(eval_dir / "bot_adaptive.csv")
-    p = ad.placement.to_numpy()
-    m, h = mean_ci(p)
-    m200, h200 = mean_ci(p[:200])
+ADAPTIVE_LABEL = {"adaptive_rv2": "적응형 봇 rv2 규칙 (`adaptive_rv2`, **주 기준선**)",
+                  "adaptive": "적응형 봇 과제 규칙 (`adaptive`)"}
+
+
+def adaptive_section(eval_dir: Path) -> str:
+    ads = {name: pd.read_csv(eval_dir / f"bot_{name}.csv") for name in ADAPTIVE_BOTS}
     lines = ["## 2. 적응형 휴리스틱 봇 기준선 (수정 A5)\n",
-             "규칙(`src/tftrl/bots.py` `AdaptiveBot`, 이름 `adaptive`): 매 결정마다 라인을 다시 고른다. "
-             "종류는 리롤 도우미/리롤 뭉치 보유 → 리롤, 이자 확장/큰 그림 보유 → 고밸류, 그 외 4코(앞 규칙 우선). "
-             "캐리 유형은 AD/AP(딜템 1개 = 재료 2개) 차가 2 이상이면 많은 쪽, 아니면 그 종류의 AD·AP 중 경합(같은 라인을 쓰는 "
-             "생존한 다른 플레이어 수)이 적은 쪽, 동률이면 공통 규칙(`carry_dmg`). 레벨·리롤·연패 운영은 고른 종류의 라인 봇 규칙을, "
-             "증강·조합·회전초밥은 기본 라인 봇 규칙(전투 점수)을 쓴다. 검토 rv2가 200판에 쓴 스크래치 규칙(리롤 도우미 → 리롤, "
-             "그 외 4코, 재료 차 ≥2 → 그쪽, 아니면 덜 붐비는 AD/AP)을 그대로 포함하고, 과제 지시대로 리롤 뭉치·이자 확장·큰 그림 "
-             "규칙을 더했다. 기본 로비 0번 자리, 1000판(seed 12345–13344), 다른 7자리는 기존 봇 그대로.\n",
-             "| 정책 | 평균 등수 (판 CI) | 4등 이내 | 1등 | 7·8등 |", "|---|---|---|---|---|",
-             f"| 적응형 봇 (1000판) | {m:.3f} ± {h:.3f} | {100 * (p <= 4).mean():.1f}% | {100 * (p == 1).mean():.1f}% | "
-             f"{100 * (p >= 7).mean():.1f}% |"]
+             "두 봇 모두 `src/tftrl/bots.py`에 있고 매 결정마다 라인을 다시 고른다. 공통 규칙: 캐리 유형은 AD/AP(딜템 1개 = 재료 2개) "
+             "차가 2 이상이면 많은 쪽, 아니면 그 종류의 AD·AP 중 경합(같은 라인을 쓰는 생존한 다른 플레이어 수)이 적은 쪽, 동률이면 "
+             "공통 규칙(`carry_dmg`). 레벨·리롤·연패 운영은 고른 종류의 라인 봇 규칙을, 증강·조합·회전초밥은 기본 라인 봇 규칙(전투 점수)을 "
+             "쓴다. 라인 종류 규칙만 다르다.\n",
+             "- **`adaptive_rv2` (`AdaptiveRv2Bot`, 보고서의 주 사람 규칙 기준선)**: 검토 rv2가 200판에 쓴 스크래치 규칙. "
+             "리롤 도우미 보유 → 리롤, 그 외 4코.",
+             "- `adaptive` (`AdaptiveBot`, 둘째 행): 수정 A5 과제 규칙. 리롤 도우미/리롤 뭉치 보유 → 리롤, 이자 확장/큰 그림 보유 → "
+             "고밸류, 그 외 4코(앞 규칙 우선).",
+             "- 평가: 기본 로비 0번 자리, 1000판(seed 12345–13344, `evaluate.py`와 같은 판), 다른 7자리는 기존 봇 그대로. "
+             "결과 CSV: `results/eval/bot_<이름>{.csv,_decisions.csv,__contention.csv}`.\n",
+             "| 정책 | 평균 등수 (판 CI) | 4등 이내 | 1등 | 7·8등 | 처음 200판 (rv2 판 집합) |", "|---|---|---|---|---|---|"]
+    for name, ad in ads.items():
+        p = ad.placement.to_numpy()
+        m, h = mean_ci(p)
+        m200, h200 = mean_ci(p[:200])
+        lines.append(f"| {ADAPTIVE_LABEL[name]} | {m:.3f} ± {h:.3f} | {100 * (p <= 4).mean():.1f}% | "
+                     f"{100 * (p == 1).mean():.1f}% | {100 * (p >= 7).mean():.1f}% | {m200:.3f} ± {h200:.3f} |")
     for name, label in [("fasthv", "빠른고밸류봇"), ("fourcost", "4코봇"), ("reroll", "리롤봇"), ("highvalue", "고밸류봇")]:
         f = eval_dir / f"bot_{name}.csv"
         if f.exists():
             q = pd.read_csv(f).placement.to_numpy()
             qm, qh = mean_ci(q)
             lines.append(f"| {label} (참고, 같은 판) | {qm:.3f} ± {qh:.3f} | {100 * (q <= 4).mean():.1f}% | "
-                         f"{100 * (q == 1).mean():.1f}% | {100 * (q >= 7).mean():.1f}% |")
-    lines.append(f"\n- 처음 200판(seed 12345–12544, rv2와 같은 판 집합): {m200:.3f} ± {h200:.3f} (rv2 스크래치 규칙 4.27 ± 0.28).")
-    fl = ad.final_line.value_counts(normalize=True)
-    fd = ad.final_dmg.value_counts(normalize=True)
-    lines.append("- 최종 라인 종류: " + ", ".join(f"{k} {100 * v:.1f}%" for k, v in fl.items())
-                 + " / 캐리 유형: " + ", ".join(f"{k} {100 * v:.1f}%" for k, v in fd.items()) + ".")
+                         f"{100 * (q == 1).mean():.1f}% | {100 * (q >= 7).mean():.1f}% | — |")
+    lines.append("\n- rv2 스크래치 규칙의 200판 결과는 4.27 ± 0.28이었다.")
+    for name, ad in ads.items():
+        fl = ad.final_line.value_counts(normalize=True)
+        fd = ad.final_dmg.value_counts(normalize=True)
+        lines.append(f"- `{name}` 최종 라인 종류: " + ", ".join(f"{k} {100 * v:.1f}%" for k, v in fl.items())
+                     + " / 캐리 유형: " + ", ".join(f"{k} {100 * v:.1f}%" for k, v in fd.items()) + ".")
+    mm = {name: ad.placement.mean() for name, ad in ads.items()}
+    lines.append(f"- 두 규칙의 평균 등수 차이(`adaptive` − `adaptive_rv2`): {mm['adaptive'] - mm['adaptive_rv2']:+.3f}등. "
+                 "과제 규칙에서 성적을 잃는 쪽은 이자 확장·큰 그림 → 고밸류 전환이다(고밸류 라인은 이 환경에서 약하다).")
 
-    pr = paired_vs_dqn(eval_dir, ad)
-    lines += ["\n### 같은 판 짝지은 비교: 적응형 봇 − main DQN (등수 차이, 음수면 적응형 봇이 더 좋음)\n",
-              "| DQN 시드 | 판 수 | DQN 평균 등수 | 적응형 봇 평균 등수 | 차이 (판 단위 95% CI) | 적응형이 더 좋은 판 | DQN이 더 좋은 판 |",
-              "|---|---|---|---|---|---|---|"]
-    for _, r in pr.iterrows():
-        lines.append(f"| s{int(r.seed)} | {int(r.n)} | {r.dqn:.3f} | {r.adaptive:.3f} | {r['diff']:+.3f} ± {r.half:.3f} | "
-                     f"{100 * r.adaptive_better:.1f}% | {100 * r.dqn_better:.1f}% |")
-    dm, dh = mean_ci(pr["diff"])
-    n_sig = int(((pr["diff"] - pr.half) > 0).sum())
-    lines.append(f"\n- 시드 5개 평균 차이: **{dm:+.3f} ± {dh:.3f}등** (시드 t-CI, {verdict(dm - dh, dm + dh)}). "
-                 f"판 단위 CI가 0보다 큰(DQN이 뚜렷이 나은) 시드: {n_sig}/5.")
-
-    v = variant.placement.to_numpy()
-    vm, vh = mean_ci(v)
-    v200, vh200 = mean_ci(v[:200])
-    pv = paired_vs_dqn(eval_dir, variant)
-    pvm, pvh = mean_ci(pv["diff"])
-    lines += ["\n### 비교용 변형: rv2 규칙만 (리롤 뭉치·이자 확장·큰 그림 규칙 제외)\n",
-              "과제 규칙의 영향을 보려고 같은 1000판에서 한 번 더 돌렸다(`intervene.py` `Rv2AdaptiveBot`, CSV는 남기지 않음). "
-              "리롤 도우미 → 리롤, 그 외 4코이고 나머지(캐리·경합·레벨·증강 선택)는 위와 같다.\n",
-              f"- 평균 등수 {vm:.3f} ± {vh:.3f} (처음 200판 {v200:.3f} ± {vh200:.3f}; rv2 스크래치 4.27 ± 0.28), "
-              f"4등 이내 {100 * (v <= 4).mean():.1f}%, 1등 {100 * (v == 1).mean():.1f}%, 7·8등 {100 * (v >= 7).mean():.1f}%.",
-              "- main DQN 대비 같은 판 짝지은 차이(변형 − DQN): "
-              + ", ".join(f"s{int(r.seed)} {r['diff']:+.3f} ± {r.half:.3f}" for _, r in pv.iterrows())
-              + f" → 시드 평균 **{pvm:+.3f} ± {pvh:.3f}등** ({verdict(pvm - pvh, pvm + pvh)}), "
-              f"판 단위 CI가 0보다 큰 시드 {int(((pv['diff'] - pv.half) > 0).sum())}/5.",
-              f"- 두 규칙의 평균 등수 차이(과제 규칙 − 변형)는 {m - vm:+.3f}등이다."]
+    for name, ad in ads.items():
+        pr = paired_vs_dqn(eval_dir, ad)
+        lines += [f"\n### 같은 판 짝지은 비교: {ADAPTIVE_LABEL[name]} − main DQN (등수 차이, 양수면 DQN이 더 좋음)\n",
+                  "| DQN 시드 | 판 수 | DQN 평균 등수 | 적응형 봇 평균 등수 | 차이 (판 단위 95% CI) | 적응형이 더 좋은 판 | DQN이 더 좋은 판 |",
+                  "|---|---|---|---|---|---|---|"]
+        for _, r in pr.iterrows():
+            lines.append(f"| s{int(r.seed)} | {int(r.n)} | {r.dqn:.3f} | {r.adaptive:.3f} | {r['diff']:+.3f} ± {r.half:.3f} | "
+                         f"{100 * r.adaptive_better:.1f}% | {100 * r.dqn_better:.1f}% |")
+        dm, dh = mean_ci(pr["diff"])
+        n_sig = int(((pr["diff"] - pr.half) > 0).sum())
+        lines.append(f"\n- 시드 5개 평균 차이: **{dm:+.3f} ± {dh:.3f}등** (시드 t-CI, {verdict(dm - dh, dm + dh)}). "
+                     f"판 단위 CI가 0보다 큰(DQN이 뚜렷이 나은) 시드: {n_sig}/5.")
     return "\n".join(lines) + "\n"
 
 
 MANUAL_START, MANUAL_END = "<!-- 수동 해석 시작 -->", "<!-- 수동 해석 끝 -->"
 
 
-def write_report(df, across, args, out: Path, variant: pd.DataFrame) -> None:
+def write_report(df, across, args, out: Path) -> None:
     manual = ""
     if out.exists():
         old = out.read_text(encoding="utf-8")
@@ -561,14 +556,16 @@ def write_report(df, across, args, out: Path, variant: pd.DataFrame) -> None:
             "- **상태 분포는 정책마다 다르다**: 각 정책이 직접 둔 판의 상태라서 시드끼리 같은 상태 집합이 아니다. 개입 전 목표 선택 비율이 "
             "이미 100% 또는 0%인 시드(PPO 고정 라인)는 한쪽 방향으로 바뀔 여지가 없다(천장·바닥 효과).",
             "- 개입 값의 선택(골드 등급 1개, +2명)은 하나뿐이다. 다른 크기에서의 반응 곡선은 보지 않았다.\n",
-            adaptive_section(ROOT / "results/eval", variant),
+            adaptive_section(ROOT / "results/eval"),
             "\n### 한계 (적응형 봇)\n",
-            "- 규칙은 사람이 한 번 짠 것이고 조정하지 않았다(검토 결과를 보고 고치지 않음). 더 잘 짠 규칙이 DQN을 따라잡을 가능성은 남는다.",
-            "- 리롤 뭉치 → 리롤, 이자 확장·큰 그림 → 고밸류 규칙은 과제 지시를 따랐다. 검토 rv2는 이 환경에서 리롤 뭉치의 최적 대응이 "
-            "4코라고 지적했고(밸런스 3.4a), 고밸류 라인은 이 환경에서 약하다(고밸류봇 약 6등). 그래서 이 두 규칙은 적응형 봇에 불리할 수 "
-            "있다. 두 규칙을 뺀 변형의 결과를 위 \"비교용 변형\"에 함께 적었다. DQN과의 비교에는 더 강한 쪽을 기준선으로 읽는 것이 보수적이다.",
+            "- 규칙은 사람이 짠 것이고 DQN과 겨루도록 조정하지 않았다. 다만 주 기준선(`adaptive_rv2`)은 두 규칙의 1000판 결과를 본 뒤 "
+            "더 강한 쪽으로 골랐다(DQN과의 비교에서는 보수적인 선택). 더 잘 짠 규칙이 DQN을 따라잡을 가능성은 남는다.",
+            "- 과제 규칙(`adaptive`)의 리롤 뭉치 → 리롤은 검토 rv2가 지적한 이 환경의 최적 대응(4코, 밸런스 3.4a)과 어긋나고, "
+            "이자 확장·큰 그림 → 고밸류는 약한 고밸류 라인(고밸류봇 약 6등)으로 보낸다.",
+            "- 두 봇 모두 레벨·리롤·연패 운영을 라인 봇에서 빌려 온다. 그래서 DQN의 우위가 \"라인 적응\"에서 오는지 \"운영\"에서 오는지는 "
+            "이 비교로 나눌 수 없다.",
             "- 경합은 다른 플레이어의 현재 라인(관측 `line_contention`과 같은 정보)을 로비에서 직접 읽는다. 그래서 `evaluate.py "
-            "--policy bot:adaptive`는 로비를 넘기지 않아 오류를 낸다. 이 평가는 `intervene.py`가 같은 평가 루프(`play_games`)로 돌렸다.",
+            "--policy bot:adaptive[_rv2]`는 로비를 넘기지 않아 오류를 낸다. 이 평가는 `intervene.py`가 같은 평가 루프(`play_games`)로 돌렸다.",
             ]
     out.write_text("\n".join(text) + "\n", encoding="utf-8")
 
@@ -586,19 +583,16 @@ def main(argv=None) -> int:
     torch.set_num_threads(args.threads)
 
     eval_dir = ROOT / "results/eval"
-    if args.rerun_adaptive or not (eval_dir / "bot_adaptive.csv").exists():
-        t0 = time.time()
-        run_adaptive(args.adaptive_games, args.seed, eval_dir)
-        print(f"adaptive eval {time.time() - t0:.0f}s")
-    variant, _ = ev.play_games(adaptive_policy(Rv2AdaptiveBot()), args.adaptive_games, args.seed, {"lobby": "default"},
-                               keep_decisions=False)
-    variant = pd.DataFrame(variant)
-    print(f"rv2-rule variant: mean placement {variant.placement.mean():.3f}")
+    for name in ADAPTIVE_BOTS:
+        if args.rerun_adaptive or not (eval_dir / f"bot_{name}.csv").exists():
+            t0 = time.time()
+            run_adaptive(name, args.adaptive_games, args.seed, eval_dir)
+            print(f"{name} eval {time.time() - t0:.0f}s")
     print("A4 interventions:")
     df = run_a4(args.states_games, args.seed)
     _, across = a4_tables(df)
     make_figure(df, across, ROOT / "figures/fig_intervention.png")
-    write_report(df, across, args, Path(args.out), variant)
+    write_report(df, across, args, Path(args.out))
     print(f"-> {args.out}")
     return 0
 
