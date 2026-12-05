@@ -163,8 +163,49 @@ class FastHighValueBot(_LineBot):
         return encode_round(RoundAction(level_up, roll, kind * 2 + dmg, False))
 
 
+class AdaptiveBot(_LineBot):
+    """손으로 짠 적응형 기준선 (검토 rv2의 200판 스크래치 규칙 + 수정 A5). 매 결정마다 라인을 다시 고른다.
+    - 종류: 리롤 도우미/리롤 뭉치 보유 → 리롤, 이자 확장/큰 그림 보유 → 고밸류, 그 외 4코 (앞 규칙 우선).
+    - 캐리 유형: AD/AP(carry_dmg와 같은 셈, 딜템 1개 = 재료 2개) 차가 2 이상이면 많은 쪽(rv2 규칙).
+      아니면 두 유형이 후보이고, 그 종류에서 경합(같은 라인을 쓰는 생존한 다른 플레이어 수)이 적은 쪽, 동률이면 carry_dmg.
+    - 레벨·리롤·연패 운영: 고른 종류의 라인 봇 규칙(_round)을 그대로 쓴다. 증강·조합·회전초밥: 기본 라인 봇 규칙(전투 점수).
+    경합은 다른 플레이어의 라인을 봐야 하므로 `self.lobby`를 쓴다. 평가 루프가 결정 전에 설정해야 하며(관측의
+    line_contention과 같은 정보), 설정하지 않고 라운드 결정을 부르면 오류를 낸다(경합 없는 다른 봇으로 조용히 바뀌지 않게)."""
+    kind = 1
+    REROLL_AUGS = frozenset({"리롤 도우미", "리롤 뭉치"})
+    HIGHVALUE_AUGS = frozenset({"이자 확장", "큰 그림"})
+
+    def __init__(self, lobby=None):
+        super().__init__()
+        self.lobby = lobby
+        self._line_bots = {0: RerollBot(), 1: FourCostBot(), 2: HighValueBot()}
+
+    def choose_line(self, p: PlayerState) -> int:
+        held = {aug.name for aug, _ in p.augments}
+        kind = 0 if held & self.REROLL_AUGS else 2 if held & self.HIGHVALUE_AUGS else 1
+        ad = p.components.count(Component.AD) + 2 * p.items.count(Item.AD_CARRY_ITEM)
+        ap = p.components.count(Component.AP) + 2 * p.items.count(Item.AP_CARRY_ITEM)
+        if abs(ad - ap) >= 2:
+            return kind * 2 + int(ap > ad)
+        if self.lobby is None:
+            raise RuntimeError("AdaptiveBot.lobby is not set (needed for line contention)")
+        cont = [sum(q.alive and q.pid != p.pid and q.line == kind * 2 + d for q in self.lobby.players) for d in (0, 1)]
+        dmg = carry_dmg(p) if cont[0] == cont[1] else int(cont[1] < cont[0])
+        return kind * 2 + dmg
+
+    def act(self, phase: Phase, p: PlayerState, ctx: dict, mask: np.ndarray, rng: np.random.Generator) -> int:
+        if phase == Phase.AUGMENT:
+            return self._augment(ctx["offers"])
+        line = self.choose_line(p)
+        if phase == Phase.CRAFT:
+            return self._craft(line % 2, mask)
+        if phase == Phase.CAROUSEL:
+            return self._carousel(line % 2, mask)
+        return self._line_bots[line // 2]._round(p, ctx["stage"], ctx["round"], line % 2, mask)
+
+
 BOT_TYPES = {"reroll": RerollBot, "fourcost": FourCostBot, "highvalue": HighValueBot, "fasthv": FastHighValueBot,
-             "random": RandomBot}
+             "random": RandomBot, "adaptive": AdaptiveBot}
 LINE_BOT_NAMES = ["reroll", "fourcost", "highvalue", "fasthv"]
 # 2차 기본 로비 (spec §10.0): 랜덤봇 제외, 지배 전략(fasthv)을 두 명이 쓰는 메타
 DEFAULT_LOBBY = ["reroll", "reroll", "fourcost", "fourcost", "highvalue", "fasthv", "fasthv"]

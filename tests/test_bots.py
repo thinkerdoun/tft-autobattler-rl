@@ -152,3 +152,80 @@ def test_fasthv_masked_and_level8_at_4_1():
         lob.run_to_end()
         reached += log.get("lvl41", 0) >= 8
     assert reached >= 40
+
+
+# ------------------------------------------------------------------ AdaptiveBot (수정 A5)
+class _FakeLobby:
+    def __init__(self, players):
+        self.players = players
+
+
+def _held(*names):
+    return [(scaled(AUGMENT_BY_NAME[n], 1), 1) for n in names]
+
+
+def _others(lines):
+    return [PlayerState(pid=i + 1, line=ln) for i, ln in enumerate(lines)]
+
+
+def test_adaptive_registered():
+    from tftrl.bots import BOT_TYPES, AdaptiveBot
+    assert BOT_TYPES["adaptive"] is AdaptiveBot and "adaptive" not in DEFAULT_LOBBY
+
+
+def test_adaptive_kind_rules():
+    from tftrl.bots import AdaptiveBot
+    p = PlayerState(pid=0)
+    bot = AdaptiveBot(_FakeLobby([p] + _others([])))
+    assert bot.choose_line(p) // 2 == 1  # 증강 없음 → 4코
+    for names, kind in [(("리롤 도우미",), 0), (("리롤 뭉치",), 0), (("이자 확장",), 2), (("큰 그림",), 2),
+                        (("큰 그림", "리롤 도우미"), 0), (("목돈", "강화"), 1)]:
+        p.augments = _held(*names)
+        assert bot.choose_line(p) // 2 == kind, names
+    p.augments = _held("이자 확장"); p.level, p.gold = 8, 50
+    ra = _round(bot, p, 5, 2)
+    assert ra.line // 2 == 2 and ra.level_up and ra.roll_mode == 0  # 고밸류봇 레벨 곡선(5-2 L9)
+
+
+def test_adaptive_carry_and_contention():
+    from tftrl.bots import AdaptiveBot
+    p = PlayerState(pid=0)
+    lobby = _FakeLobby([p] + _others([3, 3, 3, 2]))  # 4코 AP 3명, 4코 AD 1명
+    bot = AdaptiveBot(lobby)
+    p.components = [Component.AP, Component.AP]  # 차 2 → 재료 우선(경합 무시)
+    assert bot.choose_line(p) == 3
+    p.components = [Component.AP]  # 차 1 → 덜 붐비는 AD
+    assert bot.choose_line(p) == 2
+    lobby.players[1].alive = lobby.players[2].alive = False  # 4코 AP 1명 = AD 1명 → carry_dmg(AP)
+    assert bot.choose_line(p) == 3
+    p.components = [Component.AD]; p.items = [Item.AP_CARRY_ITEM]  # AD 1 vs AP 2 → 차 1, 동률 경합 → AP
+    assert bot.choose_line(p) == 3
+
+
+def test_adaptive_requires_lobby_for_contention():
+    import pytest
+    from tftrl.bots import AdaptiveBot
+    p = PlayerState(pid=0)
+    with pytest.raises(RuntimeError):
+        AdaptiveBot().choose_line(p)
+
+
+class _CheckedAdaptive:
+    def __init__(self):
+        from tftrl.bots import AdaptiveBot
+        self.bot, self.n = AdaptiveBot(), 0
+
+    def act(self, phase, p, ctx, mask, rng):
+        a = self.bot.act(phase, p, ctx, mask, rng)
+        assert mask[a]
+        self.n += 1
+        return a
+
+
+def test_adaptive_masked_full_games():
+    for g in range(20):
+        agent = _CheckedAdaptive()
+        lob = Lobby([agent] + make_bots(DEFAULT_LOBBY), np.random.default_rng([11, g]))
+        agent.bot.lobby = lob
+        lob.run_to_end()
+        assert agent.n > 0 and sorted(lob.placements().values()) == list(range(1, 9))
