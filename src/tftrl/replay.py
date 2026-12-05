@@ -273,11 +273,14 @@ def make_policy(spec: str, device: str | None = "cpu"):
     import torch
     from tftrl.agents.dqn import DQNAgent, DQNConfig
     from tftrl.agents.ppo import PPOAgent, PPOConfig
+    from tftrl.agents.ppo_mf import PPOMFAgent
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     ckpt = torch.load(spec, map_location="cpu")
     cfg = dict(ckpt["cfg"], device=device)
     cfg["hidden"] = tuple(cfg["hidden"])
-    if "net" in ckpt:
+    if ckpt.get("algo") == "ppo_mf":
+        agent = PPOMFAgent(ckpt["obs_dim"], ckpt["n_actions"], PPOConfig(**cfg))
+    elif "net" in ckpt:
         agent = PPOAgent(ckpt["obs_dim"], ckpt["n_actions"], PPOConfig(**cfg))
     else:
         agent = DQNAgent(ckpt["obs_dim"], ckpt["n_actions"], DQNConfig(**cfg))

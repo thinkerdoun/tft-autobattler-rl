@@ -67,15 +67,18 @@ def bot_policy(name: str):
 
 
 def load_agent(path, device: str | None = None):
-    """model.pt(체크포인트 키로 DQN/PPO 판별)를 읽어 에이전트를 만든다."""
+    """model.pt(체크포인트 키로 DQN/PPO/PPO-MF 판별)를 읽어 에이전트를 만든다."""
     import torch
     from tftrl.agents.dqn import DQNAgent, DQNConfig
     from tftrl.agents.ppo import PPOAgent, PPOConfig
+    from tftrl.agents.ppo_mf import PPOMFAgent
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     ckpt = torch.load(path, map_location="cpu")
     cfg = dict(ckpt["cfg"], device=device)
     cfg["hidden"] = tuple(cfg["hidden"])
-    if "net" in ckpt:
+    if ckpt.get("algo") == "ppo_mf":
+        agent = PPOMFAgent(ckpt["obs_dim"], ckpt["n_actions"], PPOConfig(**cfg))
+    elif "net" in ckpt:
         agent = PPOAgent(ckpt["obs_dim"], ckpt["n_actions"], PPOConfig(**cfg))
     else:
         agent = DQNAgent(ckpt["obs_dim"], ckpt["n_actions"], DQNConfig(**cfg))

@@ -29,7 +29,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $Group = $Group -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }   # -File은 "a,b"를 문자열 하나로 넘긴다
 foreach ($g in $Group) {
-    if ($g -notin 'main', 'reward', 'lobby-gen', 'hp-min', 'hp-extra', 'bots') { throw "unknown group: $g" }
+    if ($g -notin 'main', 'reward', 'lobby-gen', 'hp-min', 'hp-extra', 'ppo-mf', 'bots') { throw "unknown group: $g" }
 }
 $env:PYTHONIOENCODING = 'utf-8'
 Set-Location (Split-Path $PSScriptRoot -Parent)
@@ -62,6 +62,9 @@ function Get-Runs($g) {
             foreach ($lr in '1e-4', '1e-3') { foreach ($s in 0..2) { New-Run $g 'ppo' $s "lr$lr" @('--reward', 'ranker', '--lr', $lr) @() } }
             foreach ($s in 0..2) { New-Run $g 'dqn' $s 'lr3e-4' @('--reward', 'ranker', '--lr', '3e-4') @() }
             foreach ($s in 0..4) { New-Run $g 'dqn' $s 'ranker_centered' @('--reward', 'ranker_centered') @() }
+        }
+        'ppo-mf' {  # 확장 B1: 행동 출력 분리 PPO
+            foreach ($s in 0..4) { New-Run $g 'ppo_mf' $s 'ranker' @('--reward', 'ranker') @() }
         }
     }
 }
