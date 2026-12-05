@@ -21,7 +21,7 @@
 | 경합 → 캐리 유형 (5-1, 같은 종류 안의 AD/AP, **재료 부호로 층화**) | P(AP \| AD 쪽 붐빔) − P(AP \| AP 쪽 붐빔) = 층화 전 +41.4 ± 12.1%p → **층화 후 +29.1 ± 10.6%p**(시드 단위, p = 0.002). 5/5 시드 양수, 5개 모두 모든 층에서 양수. 같은 층화에서 규칙 봇은 +1%p 안팎으로 0에 가까워진다 | 0%p (시드마다 한쪽 고정) |
 
 - **증강 판정은 시드별로 읽어야 하고, "역인과 아님"이라고 쓰지 않는다.** 이전 판은 획득 전 초과분이 시드 단위 CI로 0과 구별되지 않는다는 이유로 "역인과 아님"이라고 썼다. 하지만 유의하지 않다는 것은 0이라는 증거가 아니다. 획득 전 초과분은 4/4 시드에서 양수이고, s0·s3·s4는 판 단위 CI도 0보다 크다. 정확한 판정은 "획득 뒤 변화(이중차분 +9.7%p)가 획득 전 경향(+3.5%p)보다 크다 → 주로 증강 → 라인이지만, 그 증강을 고른 판에는 이미 리롤 쪽으로 기운 판이 섞여 있다(선택 편향)"이다. 획득 판 20개 미만 시드를 빼는 규칙(`MIN_EVENT_GAMES`)은 본 실험 결과를 본 뒤 정한 사후 규칙이다.
-- **개입 실험(`results/intervention.md`, 다른 작업의 결과).** 관측의 한 칸만 바꿔 같은 상태에서 정책 출력을 다시 계산했다(정책 민감도이고 환경 수준 반사실은 아님, 분포 밖 입력일 수 있음). DQN은 리롤 도우미 칸을 켜면 greedy 리롤 라인 선택이 **+8.6 ± 5.9%p**(5/5 시드 양수, 각 시드 판 단위 CI 밖), 재료 AD↔AP를 맞바꾸면 많아진 쪽 캐리가 **+7.2 ± 3.6%p**(5/5), 고른 라인의 경합을 +2명 하면 그 라인 선택이 **−23.6 ± 4.2%p**(5/5) 바뀐다. PPO는 세 개입 모두 0과 구별되지 않는다. 즉 DQN의 Q 함수는 세 입력을 실제로 쓴다. 다만 대조 개입(목돈 칸 켜기)도 DQN 리롤 선택을 −4.5 ± 3.1%p 바꿔서, 입력 변화에 대한 일반적 민감도가 일부 섞여 있다. 리롤 도우미 칸을 끄는 개입은 방향이 일관되지 않았다(+0.9 ± 11.7%p).
+- **개입 실험(`results/intervention.md`).** 관측의 한 칸만 바꿔 같은 상태에서 정책 출력을 다시 계산했다(정책 민감도이고 환경 수준 반사실은 아님, 분포 밖 입력일 수 있음). DQN은 리롤 도우미 칸을 켜면 greedy 리롤 라인 선택이 **+8.6 ± 5.9%p**(5/5 시드 양수, 각 시드 판 단위 CI 밖), 끄면 −3.3 ± 3.1%p(4/4 시드)이고, 재료 AD↔AP를 맞바꾸면 많아진 쪽 캐리가 **+7.2 ± 3.6%p**(5/5) 바뀐다. 형식이 같은 대조(목돈 칸 켜기)는 리롤 선택을 반대 방향(−4.5 ± 3.1%p)으로 움직여, "증강 칸이면 무엇이든 리롤 쪽으로 민다"로는 설명되지 않는다. 경합 칸은 근거가 약하다: 고른 라인의 경합을 +2명 하면 23.6 ± 4.2%의 상태에서 라인이 바뀌지만, 무관한 목돈 칸 하나만 켜도 23.6 ± 4.7%가 바뀐다. PPO는 세 개입 모두 greedy 선택이 0과 구별되지 않는다. 자세한 것은 §10.
 - **리롤 도우미 선택 횟수.** DQN s1은 리롤 도우미를 **600번 제시받아 2번(0.3%) 골랐다**(획득 2판). 그래서 시드 CI에서 뺐다. 나머지 4개 시드는 61–86% 골랐고, 4개 모두 획득 뒤 리롤 라인으로 옮겼다. 효과가 한두 시드에서만 나온 것은 아니지만 "5개 시드 모두"도 아니다. **`models/`에 저장한 "최고 DQN"(main s1, 3.289등)이 바로 이 증강을 거의 쓰지 않는 시드다.** 리플레이·데모에서 이 행동을 보여 주려면 s3·s4 모델을 써야 한다.
 - **리롤 뭉치: "재현 실패"는 학습 실패가 아니다.** 3차 파일럿(DQN 시드 1개)의 "리롤 뭉치 보유 시 리롤 46% vs 18%"는 본 실험에서 재현되지 않았다(최종 보유 기준 보유 36% vs 미보유 38%, 결정 시점 이중차분 +0.9 ± 4.2%p). 그런데 이 환경에서는 리롤 전환이 없는 것이 최적과 맞다. 무료 리롤은 리롤 모드를 켠 첫 라운드에 전부 소진되고(`player.py`; 2-1 골드 등급 12회가 한 결정에 다 쓰임), 리롤 뭉치를 강제한 봇 평가에서 4코봇 4.05 vs 리롤봇 4.65로 4코 라인이 더 좋다(`balance_report.md` 3.4a). 증강 설계 의도("리롤 뭉치가 증강 → 라인 적응을 가장 직접 시험한다")와 환경이 실제로 보상하는 것이 어긋난 것이고, 이것은 한계(§7)에 적는다. 리롤 도우미 효과는 결정 시점 기준으로 파일럿(최종 보유 55% vs 18%)보다 작게(+10%p 정도) 재현됐다.
 - **증강 선택**(`fig_augment_choice.png`): DQN과 PPO의 증강 선호는 거의 같다. 패배의 미학(94–96%), 상징(78–80%), 약화(64–66%)를 많이 고르고, 이자 확장(1%)과 큰 그림·전리품(8–12%)은 거의 고르지 않는다. 시드 간 차이가 큰 증강은 리롤 도우미 하나다. PPO는 리롤 라인에 고정된 시드(s0·s2·s3)가 92–99% 고르고, 4코 라인에 고정된 시드(s1·s4)는 0–4% 고른다. 즉 PPO의 증강 선택은 고정 라인에 맞춘 것이다(라인 → 증강). DQN에서는 "현재 라인이 리롤일 때 vs 아닐 때"의 리롤 도우미 선택률 차이가 +13.5 ± 30.8%p로 검출되지 않는다(5개 중 3개 양수).
@@ -43,7 +43,7 @@
 CI 단위: DQN·PPO는 시드 단위, 봇은 판 단위.
 
 - **DQN과 PPO의 평균 등수 차이(3.55 vs 3.96)는 이 시드 수로는 검출되지 않는다**: 차이 −0.41 ± 0.62등, Welch t = −1.69, df ≈ 5.1, p = 0.15, d = −1.07(시드 단위). 1등 비율도 마찬가지다(+1.2 ± 3.3%p, p = 0.41). 효과 크기 d ≈ −1은 작지 않으므로 "차이 없음"이 아니라 "시드 5개로는 PPO의 큰 시드 간 분산 때문에 판별하지 못함"으로 읽는다. 뚜렷한 차이는 시드 간 분산이다. DQN 시드는 3.29–3.74에 모였다. PPO는 3.28–4.67로 퍼졌다. PPO의 성적은 어느 라인에 고정됐는지로 거의 정해진다. PPO run 17개 중 4코 라인에 고정된 run은 8개 중 7개가 3.28–3.84등이었다(나머지 lr 1e-4 s0은 5.39). 리롤 라인에 고정된 9개는 4.00–4.67등이었다.
-- **DQN은 가장 강한 봇보다 평균 등수가 좋다 — 같은 판 짝지은 비교로 확인했다.** 같은 1000판에서 (DQN 등수 − 빠른고밸류봇 등수)의 시드별 평균은 −0.608 / −0.738 / −0.288 / −0.316 / −0.431등이고, **5/5 시드가 판 단위 CI로 0 미만**이다. 시드 평균은 −0.48 ± 0.24등(시드 단위, t(4) = −5.5, p = 0.005)이다. 4코봇(−0.63, p = 0.002), 리롤봇(−1.12, p = 0.0002), 고밸류봇(−2.41)과의 차이도 모두 5/5 시드에서 0 미만이다. 다만 24개 비교 전체에 Holm 보정을 하면 빠른고밸류봇과의 비교는 p = 0.11로 경계 밖이다(4코봇·리롤봇·고밸류봇은 보정 후에도 유의). 성적의 모양은 다르다. DQN은 4등 이내 71.5%·7·8등 8.9%로 "꾸준한 순방형"이다. 빠른고밸류봇은 1등 23.5%·7·8등 24.1%로 "고점·저점형"이다. DQN의 1등 비율은 빠른고밸류봇의 절반이다. 그래서 "봇보다 낫다"는 평균 등수·4등 이내·7·8등 기준으로만 쓴다. 손으로 짠 적응형 봇(4.52등, 리롤 뭉치·큰 그림 규칙을 뺀 변형 4.20등)보다도 DQN이 같은 판에서 5/5 시드로 좋다(`results/intervention.md` §2).
+- **DQN은 가장 강한 봇보다 평균 등수가 좋다 — 같은 판 짝지은 비교로 확인했다.** 같은 1000판에서 (DQN 등수 − 빠른고밸류봇 등수)의 시드별 평균은 −0.608 / −0.738 / −0.288 / −0.316 / −0.431등이고, **5/5 시드가 판 단위 CI로 0 미만**이다. 시드 평균은 −0.48 ± 0.24등(시드 단위, t(4) = −5.5, p = 0.005)이다. 4코봇(−0.63, p = 0.002), 리롤봇(−1.12, p = 0.0002), 고밸류봇(−2.41)과의 차이도 모두 5/5 시드에서 0 미만이다. 다만 24개 비교 전체에 Holm 보정을 하면 빠른고밸류봇과의 비교는 p = 0.11로 경계 밖이다(4코봇·리롤봇·고밸류봇은 보정 후에도 유의). 성적의 모양은 다르다. DQN은 4등 이내 71.5%·7·8등 8.9%로 "꾸준한 순방형"이다. 빠른고밸류봇은 1등 23.5%·7·8등 24.1%로 "고점·저점형"이다. DQN의 1등 비율은 빠른고밸류봇의 절반이다. 그래서 "봇보다 낫다"는 평균 등수·4등 이내·7·8등 기준으로만 쓴다. 손으로 짠 적응형 봇 기준선(주 기준선 rv2 규칙 4.198등, 보조 과제 규칙 4.516등)보다도 DQN이 같은 판에서 5/5 시드로 좋다(§11).
 - PPO와 가장 강한 봇의 같은 판 차이는 −0.07 ± 0.63등(p = 0.79, 시드별 +0.10 / −0.74 / −0.03 / +0.64 / −0.29)으로 검출되지 않는다. "가장 강한 규칙 봇 수준"으로 쓴다.
 - 학습 곡선(`fig_learning_curves.png`): DQN은 4M 스텝에서도 좋아지는 중이다(3.6M 3.70 → 4.0M 3.46, 체크포인트 200판). PPO는 2M 이후 3.9–4.3 사이에서 거의 평탄하다. 시드별로는 4M 체크포인트가 3.30–4.89등으로 넓게 퍼져 있다. **학습 곡선의 4M 값 3.46 ± 0.29와 본 평가 3.551 ± 0.240은 같은 모델의 다른 평가다.** 학습 곡선은 판 집합의 앞 200판(seed 12345–12544)만 쓰고, 본 평가는 1000판(seed 12345–13344)을 쓴다. 차이(0.09등)는 판 표본 차이이고, 표의 수치는 1000판 값을 쓴다.
 - 레벨 운영(`fig_level_timeline.png`): 4-1 결정 시점 평균 레벨은 DQN 6.57, PPO 6.31이다. 상위권 표준 곡선(8)보다 낮고, 리롤봇(6)과 4코봇(7) 사이다. 이 환경에서는 레벨이 보드 파워에 들어가지 않으므로(보드 파워 v3) 실제 TFT의 레벨 판단으로 일반화하지 않는다. 라인 확정은 DQN이 늦다. 4-1 이전에 최종 라인을 확정한 판이 DQN 21%, PPO 80%다.
@@ -116,13 +116,13 @@ CI 단위: 시드 단위.
 - **관찰 연구.** 증강 획득은 무작위 배정이 아니다(제시는 무작위, 선택은 정책). 이중차분은 라운드 추세를 빼지만 "그 증강을 고르는 판"의 선택 편향을 없애지 못한다(획득 전 초과분이 4/4 시드 양수). 개입 실험은 정책 민감도만 보여 주고 환경 수준 반사실은 아니다. 첫 회전초밥 전 재료에도 2-1 증강(재료 꾸러미·완성품·황금 아이템) 효과가 일부 섞인다.
 - **증강 설계와 환경 최적의 불일치.** 리롤 뭉치는 무료 리롤이 한 라운드에 다 쓰이고 4코 라인이 최적이라, "증강 → 리롤 라인 적응"을 시험하는 장치로 작동하지 않았다.
 - **추상화.** 기물 6종, 최대 레벨 9, Bradley–Terry식 전투, 레벨이 보드 파워에 들어가지 않음 등 실제 TFT보다 단순하다(spec §10.1). 결론은 이 시뮬레이터 안의 운영 의사결정에 한정된다.
-- **PPO 불안정.** 17개 run 모두 greedy 기준 단일 라인으로 붕괴했고, 확률적 정책도 기본 설정에서 한 라인에 몰려 있다. PPO 결과는 "PPO 일반"이 아니라 "이 구현·설정의 PPO"로 읽어야 한다.
+- **PPO 불안정.** 17개 run 모두 greedy 기준 단일 라인으로 붕괴했고, 확률적 정책도 기본 설정에서 한 라인에 몰려 있다. 행동 출력을 헤드로 나눈 PPO-MF(§12)도 5개 시드 모두 붕괴했다. PPO 결과는 "PPO 일반"이 아니라 "이 구현·설정의 PPO"로 읽어야 한다.
 - **학습량과 평가.** DQN은 4M 스텝에서도 개선 중이다. 성능 표는 greedy 정책 평가이고, 확률적 평가는 PPO 라인 엔트로피 표에서만 봤다.
 
 **개선 방향**
 - 환경 수준 개입 실험: 2-1 증강 결정에서 환경을 복제해 리롤 도우미 vs 다른 선택지를 강제하고 이후 결정을 같은 판끼리 비교하면 선택 편향 없이 인과를 볼 수 있다(관측 개입은 `results/intervention.md`에서 했다).
 - 랜덤 로비 학습 시드를 5개 이상으로 늘려, §8에서 3개 중 2개 시드에만 보인 라인 종류 경합 반응이 재현되는지 확인한다.
-- PPO 붕괴 대응: 엔트로피 계수를 서서히 줄이기, 라인 선택을 별도 헤드로 분리, 라인 고정 기간을 두어 탐험 비용 낮추기, 상대 풀(자기 과거 정책 포함) 학습.
+- PPO 붕괴 대응: 라인 선택을 별도 헤드로 분리하는 것은 시험했고 붕괴를 막지 못했다(§12). 남은 후보는 라인 결정을 판 초반 한 번으로 묶거나 라인 고정 기간을 두어 탐험 비용 낮추기, 라인 헤드에만 큰 엔트로피 계수, 엔트로피 계수를 서서히 줄이기, 상대 풀(자기 과거 정책 포함) 학습이다.
 - DQN 학습 연장(6–8M 스텝)과 시드 추가. 보상 모양 효과는 시드 간 차이보다 작으므로, 보상 비교에는 시드가 더 필요하다.
 - 학습 정책을 상대 로비에 넣는 자기 대전 평가로 봇 의존을 줄인다.
 
@@ -158,15 +158,63 @@ CI 단위: 시드 단위.
 - 짝지은 비교의 효과 크기는 d_z(시드별 차이 ÷ 그 표준편차), Welch 비교는 Cohen's d(두 조건 시드 평균의 표준편차 평균으로 나눔)다. 표마다 CI 단위를 적었다. 정책 vs 봇 짝지은 비교는 시드 단위 t(4)가 주 검정이고, 시드별 판 단위 CI는 일관성 확인용이다.
 - 행동 분석(증강 이중차분, 재료 → 캐리, 경합 층화, 연패 운영)은 이 가족에 넣지 않은 탐색 분석이다. 사전에 정한 가설은 리롤 도우미·재료 → 캐리이고(`event_study`와 재료 구간 분석 코드는 본 실험 결과보다 먼저 커밋됨), 경합 층화·랜덤 로비 경합·PvP 연패 재계산은 결과를 본 뒤 추가했다.
 
+## 10. 개입 실험: 관측 한 칸만 바꿨을 때 정책 출력 (`results/intervention.md` §1, `fig_intervention.png`)
+
+main DQN·PPO 10개 정책이 기본 로비에서 직접 둔 500판의 스테이지 ≥2 라운드 결정 상태에서, 관측 벡터의 한 칸만 바꾸고 같은 마스크로 정책 출력을 다시 계산했다(`scripts/intervene.py`, 학습 없음). 환경 상태는 그대로이므로 **관측 민감도 실험**이다. "이 입력이 정책의 선택에 쓰이는가"에는 답하지만 "그 증강을 실제로 가지면 결과가 어떻게 되는가"(환경 수준 반사실)에는 답하지 않는다. 시드 간 CI는 시드 5개의 t CI.
+
+| 개입 | DQN greedy 목표 선택 변화 | PPO greedy 목표 선택 변화 | 읽는 법 |
+|---|---|---|---|
+| 리롤 도우미 칸 켜기 → 리롤 라인 | **+8.6 ± 5.9%p** (5/5 시드 양수) | +3.1 ± 10.1%p (구별 안 됨; 확률 질량 +5.0 ± 4.8%p) | DQN은 기대 방향으로 쓴다 |
+| 리롤 도우미 칸 끄기 → 리롤 라인 | −3.3 ± 3.1%p (4/4) | −0.2 ± 1.0%p | 켜기와 반대 방향 |
+| 재료 AD↔AP 교환 → 많아진 쪽 캐리 | **+7.2 ± 3.6%p** (5/5) | +0.1 ± 0.6%p | 관찰 연관(+28 ~ +55%p)보다 훨씬 작다 |
+| 고른 라인 경합 +2명 → 그 라인 | −23.6 ± 4.2%p (라인 바뀜 23.6%) | −2.6 ± 4.1%p | 대조와 구별되지 않음 |
+| (대조) 목돈 칸 켜기 → 리롤 라인 | −4.5 ± 3.1%p (라인 바뀜 23.6 ± 4.7%) | −1.5 ± 4.4%p | 리롤 도우미와 반대 방향 |
+
+- **리롤 도우미와 재료는 DQN의 선택에 실제로 쓰인다.** 관찰 연구의 이중차분(+9.7%p)과 방향이 같은 직접 근거다. 형식이 같은 대조 칸(목돈)은 반대 방향이라 "증강 칸이면 무엇이든 리롤 쪽"으로 설명되지 않는다.
+- **재료의 직접 효과(+7.2%p)는 관찰된 연관(첫 회전초밥 전 +28.2%p)보다 훨씬 작다.** 관찰 차이의 대부분은 재료 칸의 직접 효과가 아니라 현재 라인·진행도 같은 경로 의존을 거친 것으로 읽는다.
+- **경합 칸은 근거로 쓰지 않는다.** +2명 개입과 무관한 목돈 칸이 DQN greedy 라인을 같은 비율(약 1/4)로 바꾼다. 원래 라인의 Q 차이 변화도 −0.009 ± 0.004 vs −0.006 ± 0.003으로 구별되지 않는다. 거울 개입(−2명)은 +0.002 ± 0.002로 방향은 맞지만 작다. DQN은 라인 사이 Q 차이가 작은 상태가 많아(0.02–0.06) 어떤 입력 변화에도 greedy 라인이 자주 뒤집힌다.
+- 한계: 바꾼 관측은 실제로 나오지 않는 조합일 수 있다(분포 밖 입력). 효과는 다음 한 결정에 대한 것이고 누적 효과는 포함하지 않는다. 판 20개 미만 시드를 요약에서 빼는 규칙은 첫 실행을 본 뒤 정했다.
+
+## 11. 적응형 봇 기준선: 순환성 비판에 대한 대응 (`results/intervention.md` §2)
+
+환경 상수는 "조건마다 최적 라인이 갈리도록" 봇 기준으로 튜닝했다. 그래서 "고정 라인 봇은 적응할 수 없으니 적응 정책이 이기는 것은 설계로 보장된다"는 비판이 가능하다. 이를 확인하려고 매 결정 라인을 다시 고르는 손으로 짠 적응형 봇 2종을 0번 자리에 두고 같은 1000판(seed 12345–13344)을 돌렸다. 두 봇 모두 캐리 유형은 재료 차(2 이상이면 많은 쪽) → 경합(덜 붐비는 쪽) 순으로 고르고, 레벨·리롤·연패 운영은 고른 종류의 라인 봇 규칙을 쓴다.
+
+| 정책 | 평균 등수 (판 CI) | 4등 이내 | 1등 | 7·8등 | DQN과의 같은 판 차이 (적응형 − DQN, 시드 단위) |
+|---|---|---|---|---|---|
+| 적응형 봇 rv2 규칙 (`adaptive_rv2`, **주 기준선**: 리롤 도우미 → 리롤, 그 외 4코) | 4.198 ± 0.127 | 55.6% | 9.2% | 16.4% | **+0.647 ± 0.240등** (5/5 시드에서 판 단위로 DQN이 좋음) |
+| 적응형 봇 과제 규칙 (`adaptive`, 보조: 리롤 뭉치 → 리롤, 이자 확장·큰 그림 → 고밸류 추가) | 4.516 ± 0.135 | 49.2% | 8.7% | 22.5% | +0.965 ± 0.240등 (5/5) |
+| (참고) 빠른고밸류봇 / 4코봇 | 4.027 / 4.182 | 57.2% / 55.4% | 23.5% / 8.6% | 24.1% / 15.0% | — |
+
+- 손으로 짠 단순 적응 규칙은 4코봇 수준(4.20)이고, 최강 고정 봇(빠른고밸류 4.03)도 넘지 못한다. DQN(3.55)은 두 규칙 모두를 같은 판 짝지은 비교에서 5/5 시드로 이긴다. 그래서 순환성 우려는 줄어든다. 이 비교는 본 실험 뒤 추가한 기준선이라 Holm 보정 가족(24개)에 넣지 않았다(`tab_stat_tests.md` 짝지은 표에 따로 적음).
+- 주 기준선은 두 규칙의 1000판 결과를 본 뒤 더 강한 쪽으로 골랐다(DQN에게 불리한, 보수적인 선택). 과제 규칙에서 성적을 잃는 쪽은 약한 고밸류 라인으로 옮기는 규칙이다.
+- 한계: 두 봇 모두 레벨·리롤·연패 운영을 라인 봇에서 빌려 온다. 그래서 DQN의 우위가 "라인 적응"에서 오는지 "운영"에서 오는지는 이 비교로 나눌 수 없다. 더 잘 짠 규칙이 DQN을 따라잡을 가능성은 남는다.
+
+## 12. 확장 B1: 행동 출력 분리 PPO — PPO 붕괴 원인 가설 검증 (`results/b1_ppo_mf.md`, `figures/tab_ppo_mf.md`)
+
+**가설.** PPO 붕괴는 96개 조합(레벨업 2 × 리롤 기준 4 × 라인 6 × 연패 2)을 하나의 softmax로 뽑는 구조 때문이다. 이 구조에서는 라인 선택에 따로 탐색이 걸리지 않는다. **실험.** 공유 트렁크는 그대로 두고 정책 출력만 phase별 독립 헤드(라운드 결정은 레벨업·리롤·라인·연패 4개)로 나눈 PPO-MF를 main PPO와 같은 설정(lr 3e-4, 엔트로피 계수 0.01을 헤드 합 엔트로피에 적용, 4M 스텝, 시드 0–4)으로 학습했다(`--algo ppo_mf`). **결과: 가설 기각.**
+
+| 정책 | 평균 등수 | greedy 최다 라인 | 확률적 라인 엔트로피 H(라인\|상태) | 라인 헤드 < 0.2 nats 도달 |
+|---|---|---|---|---|
+| PPO (단일 softmax) | 3.962 ± 0.631 | 100.0% (5/5 시드 한 라인) | 0.45 ± 0.27 nats | — |
+| **PPO-MF (출력 분리)** | **4.104 ± 0.571** | **100.0% (5/5 시드 한 라인)** | **0.11 ± 0.07 nats** | 0.16–0.63M 스텝 (5개 중 4개는 0.2M 전후) |
+| DQN | 3.551 ± 0.240 | 44.6 ± 13.4% (5개 이상 라인) | — (결정적 정책) | — |
+
+- **출력을 나눠도 붕괴했고, 오히려 더 결정적이었다.** 5개 시드 모두 greedy 1000판의 100%가 한 라인이고, 5개 모두 리롤 라인(AD 3, AP 2)이다. 확률적 라인 엔트로피는 단일 softmax PPO보다 낮다(최대 ln 6 = 1.79). 라인 헤드는 따로 엔트로피 보너스를 받아도 0.2M 스텝 전후에 붕괴했다.
+- **성적은 단일 softmax PPO와 구별되지 않는다**: 짝지은 시드 평균 차이 +0.14 ± 0.38등(Welch p = 0.66). DQN보다는 +0.55 ± 0.47등 나쁘다(Welch p = 0.05, 경계선; 5개 중 4개 시드는 판 단위로 뚜렷이 나쁨).
+- **조건부 행동은 나타나지 않았다.** 재료 → 캐리 차이는 5개 시드 모두 0%p(캐리 유형도 시드마다 한쪽 고정), 리롤 도우미 이중차분 0.0 ± 0.2%p(리롤 도우미는 93–100% 고르지만 이미 리롤 라인에 고정 → 라인 → 증강). 연패 운영은 0%다.
+- **판정.** "단일 softmax 구조"는 이 붕괴의 주원인이 아니다. 시험한 분해는 하나(독립 헤드)뿐이라 "구조가 전혀 관계없다"까지는 말하지 않는다. 남는 가설(검증 안 함): 이 환경은 매 라운드 라인을 다시 고르고 라인을 바꾸면 이전 라인 기물이 자동 판매되므로, on-policy 탐색으로 라인을 흔드는 비용이 크다. 직접 시험하려면 라인 결정을 판 초반 한 번으로 묶거나 라인 헤드에만 큰 엔트로피 계수를 주는 실험이 필요하다.
+- 한계: 시드 5개(±0.4등보다 작은 성적 차이는 검출 못 함), 로비 변형 평가 생략, 헤드별 엔트로피 계수·자기회귀 헤드는 시험하지 않음.
+
 ## 그림 목록 (한 줄 메시지)
 
 | 그림 | 메시지 |
 |---|---|
 | `fig_learning_curves.png` | DQN은 4M까지 계속 좋아지고, PPO는 2M 이후 평탄하며 시드별 편차가 크다(체크포인트 200판 기준). |
-| `fig_main_bars.png` | DQN은 평균 등수·4등 이내·7·8등에서 최강 봇보다 좋지만(같은 판 짝지은 비교 5/5 시드), 1등 비율은 빠른고밸류봇의 절반이다. PPO는 시드에 따라 3.3–4.7등으로 퍼진다. |
+| `fig_main_bars.png` | DQN은 평균 등수·4등 이내·7·8등에서 최강 봇과 적응형 봇 2종보다 좋지만(같은 판 짝지은 비교 5/5 시드), 1등 비율은 빠른고밸류봇의 절반이다. PPO는 시드에 따라 3.3–4.7등으로 퍼지고, PPO-MF(4.10)는 PPO와 구별되지 않는다. |
 | `fig_reward_ablation.png` | 세 보상의 순위 분포·7·8등·PvP 연패 사용은 이 시드 수로 차이가 검출되지 않는다. |
 | `fig_hparams.png` | DQN lr 3e-4만 기본값보다 나쁘다(평균 등수 +0.48등 p = 0.005, 1등 비율 절반). 나머지는 검출되지 않는다. |
-| `fig_ppo_entropy.png` | 엔트로피·학습률을 바꿔도 PPO는 greedy 기준 모든 run이 한 라인에 고정된다. DQN은 4–6개 라인을 쓴다. |
+| `fig_ppo_entropy.png` | 엔트로피·학습률을 바꿔도, 행동 출력을 헤드로 나눠도(PPO-MF) PPO는 greedy 기준 모든 run이 한 라인에 고정된다. DQN은 4–6개 라인을 쓴다. |
+| `fig_intervention.png` | 관측 한 칸만 바꾸면 DQN은 리롤 도우미·재료 칸에 기대 방향으로 반응하고(5/5 시드), 경합 칸 반응은 무관한 대조 칸과 구별되지 않는다. PPO의 greedy 선택은 거의 바뀌지 않는다. |
 | `fig_decision_time_conditioning.png` | DQN은 리롤 도우미 획득 뒤 리롤 라인 비율이 더 오르고(이중차분 +10%p, 획득 전 경향 +3.5%p도 있음), 무작위 재료가 AP 쪽이면 AP 캐리를 고른다. PPO는 변화가 없다. |
 | `fig_augment_choice.png` | 두 알고리즘의 증강 선호는 비슷하다. 리롤 도우미만 시드별로 0–4% 또는 61–99%로 갈린다. |
 | `fig_contention.png` | DQN은 같은 라인 종류 안에서 덜 붐비는 캐리 유형을 고른다(재료 층화 후에도, `tab_contention_material.md`). 왼쪽 패널의 "고른 라인 경합 < 다른 라인 평균"은 고정 봇도 같아서 적응 근거가 아니다. |
@@ -179,17 +227,17 @@ CI 단위: 시드 단위.
 | `fig_level_timeline.png` | 학습 정책의 레벨은 표준 곡선보다 낮고, 리롤봇과 4코봇 사이다. |
 | `fig_kind_contention.png` | 랜덤 로비에서 기본 로비 학습 DQN·PPO는 같은 종류의 경쟁자 수에 대한 반응이 검출되지 않는다. 랜덤 로비 학습 DQN은 5-1에서 3개 중 2개 시드가 경쟁자가 많을 때 그 종류를 덜 고른다. |
 
-표: `figures/tab_main.md`, `tab_lobby_variants.md`, `tab_decision_time.md`, `tab_decision_time_seeds.md`(시드별), `tab_augment_choice.md`(run별 선택률 포함), `tab_augment_by_line.md`, `tab_contention.md`, `tab_contention_all.md`(모든 조건), `tab_contention_material.md`(재료 층화), `tab_loss_streak.md`(PvP 연패 재계산), `tab_stat_tests.md`(짝지은 비교·Welch·Holm), `tab_ppo_entropy.md`, `tab_ppo_runs.md`(run별 고정 라인), `tab_ppo_stochastic.md`(확률적 정책 라인 엔트로피), `tab_env_iterations.md`, `tab_kind_contention.md`(랜덤 로비 라인 종류 경합).
+표: `figures/tab_main.md`, `tab_lobby_variants.md`, `tab_decision_time.md`, `tab_decision_time_seeds.md`(시드별), `tab_augment_choice.md`(run별 선택률 포함), `tab_augment_by_line.md`, `tab_contention.md`, `tab_contention_all.md`(모든 조건), `tab_contention_material.md`(재료 층화), `tab_loss_streak.md`(PvP 연패 재계산), `tab_stat_tests.md`(짝지은 비교·Welch·Holm), `tab_ppo_entropy.md`, `tab_ppo_runs.md`(run별 고정 라인), `tab_ppo_stochastic.md`(확률적 정책 라인 엔트로피, PPO-MF 포함), `tab_ppo_mf.md`(확장 B1 PPO-MF 성적·학습 중 헤드 엔트로피·조건부 행동), `tab_env_iterations.md`, `tab_kind_contention.md`(랜덤 로비 라인 종류 경합).
 <!-- 수동 해석 끝 -->
 
 ---
 
 # 분석 요약 (scripts/analyze.py 자동 생성 — 해석 문장은 초안)
 
-- 생성: 2026-12-05 14:59, 입력: `runs` / `results\eval`, 그림·표: `figures`
+- 생성: 2026-12-05 19:07, 입력: `runs` / `results\eval`, 그림·표: `figures`
 - CI: 평균 ± 95% CI(`tftrl.stats.mean_ci`). 조건에 run(시드)이 2개 이상이면 시드 단위, 1개(봇 포함)면 판 단위. 비교 문장은 Welch t검정(요약값)으로 판단하고 차이 ± 95% CI와 p를 적는다. p ≥ 0.05는 '이 표본 수로는 검출되지 않음(검정력 제한)'이다. 정책 vs 봇은 같은 판의 짝지은 차이, 다중 비교 보정(Holm)은 tab_stat_tests.md.
 - 연패 운영 지표는 PvP 라운드 결정 기준이다(PvE 라운드 연패 선택은 효과가 없어 제외; 모든 라운드 기준은 참고 열).
-- run 구성: hp-extra/dqn/ranker/default ×3, hp-extra/dqn/ranker_centered/default ×5, hp-extra/ppo/ranker/default ×6, hp-min/dqn/ranker/default ×3, hp-min/ppo/ranker/default ×6, lobby-gen/dqn/ranker/random ×3, main/dqn/ranker/default ×5, main/ppo/ranker/default ×5, reward/dqn/symmetric/default ×5
+- run 구성: hp-extra/dqn/ranker/default ×3, hp-extra/dqn/ranker_centered/default ×5, hp-extra/ppo/ranker/default ×6, hp-min/dqn/ranker/default ×3, hp-min/ppo/ranker/default ×6, lobby-gen/dqn/ranker/random ×3, main/dqn/ranker/default ×5, main/ppo/ranker/default ×5, ppo-mf/ppo_mf/ranker/default ×5, reward/dqn/symmetric/default ×5
 
 ## 판정 초안: 증강에 맞춰 운영을 바꾸는가
 
@@ -210,14 +258,19 @@ CI 단위: 시드 단위.
 |---|---|---|---|---|---|
 | DQN | 5 run / 5000판 | 3.551 ± 0.240 | 71.5% ± 6.1%p | 12.2% ± 2.6%p | 8.9% ± 3.7%p |
 | PPO | 5 run / 5000판 | 3.962 ± 0.631 | 61.1% ± 13.8%p | 11.0% ± 3.0%p | 12.6% ± 7.7%p |
+| PPO-MF | 5 run / 5000판 | 4.104 ± 0.571 | 56.9% ± 11.6%p | 11.9% ± 6.4%p | 13.8% ± 4.3%p |
 | 리롤봇 | 1 run / 1000판 | 4.669 ± 0.128 | 46.2% ± 3.1%p | 7.7% ± 1.7%p | 23.3% ± 2.6%p |
 | 4코봇 | 1 run / 1000판 | 4.182 ± 0.123 | 55.4% ± 3.1%p | 8.6% ± 1.7%p | 15.0% ± 2.2%p |
 | 고밸류봇 | 1 run / 1000판 | 5.962 ± 0.133 | 23.3% ± 2.6%p | 6.0% ± 1.5%p | 52.7% ± 3.1%p |
 | 빠른고밸류봇 | 1 run / 1000판 | 4.027 ± 0.155 | 57.2% ± 3.1%p | 23.5% ± 2.6%p | 24.1% ± 2.7%p |
 | 랜덤봇 | 1 run / 1000판 | 7.707 ± 0.036 | 0.1% ± 0.2%p | 0.0% ± 0.0%p | 96.0% ± 1.2%p |
+| 적응형봇(rv2 규칙) | 1 run / 1000판 | 4.198 ± 0.127 | 55.6% ± 3.1%p | 9.2% ± 1.8%p | 16.4% ± 2.3%p |
+| 적응형봇(과제 규칙) | 1 run / 1000판 | 4.516 ± 0.135 | 49.2% ± 3.1%p | 8.7% ± 1.7%p | 22.5% ± 2.6%p |
 
 - 평균 등수: DQN 3.551 ± 0.240 vs PPO 3.962 ± 0.631 — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 -0.411 ± 0.620, Welch p = 0.150, 시드 단위.
 - 1등 비율: DQN 12.2% ± 2.6%p vs PPO 11.0% ± 3.0%p — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 +1.2%p ± 3.3%p, Welch p = 0.412, 시드 단위.
+- 평균 등수(확장 B1): PPO-MF 4.104 ± 0.571 vs PPO 3.962 ± 0.631 — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 +0.142 ± 0.708, Welch p = 0.656, 시드 단위. 짝지은 비교는 tab_ppo_mf.md.
+- 평균 등수(확장 B1): PPO-MF 4.104 ± 0.571 vs DQN 3.551 ± 0.240 — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 +0.553 ± 0.562, Welch p = 0.053, 시드 단위. 짝지은 비교는 tab_ppo_mf.md.
 - 가장 좋은 학습 정책 vs 가장 강한 봇 (평균 등수): DQN 3.551 ± 0.240 vs 빠른고밸류봇 4.027 ± 0.155 — 빠른고밸류봇 쪽이 더 높다: 차이 -0.476 ± 0.252, Welch p = 0.001, DQN 시드 단위, 빠른고밸류봇 판 단위 — 단위가 달라 참고용. 봇 CI는 판 단위라 이 Welch 비교는 참고용이고, 주 검정은 같은 판 짝지은 비교(tab_stat_tests.md)다.
 
 ## 보상 비교 (fig_reward_ablation.png)
@@ -417,6 +470,7 @@ CI: 시드 단위(시드별 1000판 평균의 95% CI). 연패 운영은 PvP 라�
 | lobby-gen DQN random | 3 | 0.760 ± 0.040 | 1.215 ± 0.013 | -0.455 ± 0.052 | 73.3% ± 5.0%p |
 | main DQN ranker | 5 | 0.745 ± 0.111 | 1.220 ± 0.025 | -0.475 ± 0.135 | 74.0% ± 10.5%p |
 | main PPO ranker | 5 | 0.921 ± 0.244 | 1.186 ± 0.047 | -0.265 ± 0.291 | 57.4% ± 25.1%p |
+| ppo-mf PPO-MF ranker | 5 | 0.991 ± 0.267 | 1.172 ± 0.053 | -0.180 ± 0.320 | 50.4% ± 26.5%p |
 | reward DQN symmetric | 5 | 0.760 ± 0.111 | 1.218 ± 0.023 | -0.458 ± 0.134 | 72.3% ± 10.4%p |
 | 리롤봇 (봇) | 1 | 0.965 ± 0.044 | 1.178 ± 0.010 | -0.213 ± 0.053 | 53.4% ± 4.3%p |
 | 4코봇 (봇) | 1 | 0.969 ± 0.045 | 1.177 ± 0.010 | -0.208 ± 0.054 | 52.4% ± 4.2%p |
@@ -470,11 +524,13 @@ CI: 시드 단위(시드별 1000판 평균의 95% CI). 연패 운영은 PvP 라�
 | PPO ent 0.05 | 3 | 99.3% ± 2.9%p | 17.000 ± 4.969 | 3.941 ± 0.545 |
 | PPO lr 0.0001 | 3 | 100.0% ± 0.1%p | 4.333 ± 3.795 | 4.561 ± 1.795 |
 | PPO lr 0.001 | 3 | 98.9% ± 4.4%p | 22.333 ± 15.180 | 3.851 ± 1.085 |
+| PPO-MF (출력 분리) | 5 | 100.0% ± 0.0%p | 8.800 ± 1.360 | 4.104 ± 0.571 |
 | DQN 기본 (참고) | 5 | 44.6% ± 13.4%p | 88.600 ± 2.720 | 3.551 ± 0.240 |
 
 - PPO run 17개 중 17개가 1000판의 95% 이상을 한 라인(6종)으로 끝냈다. 고정된 라인은 시드마다 다르다(reroll-AP 6개, fourcost-AP 5개, reroll-AD 3개, fourcost-AD 3개; tab_ppo_runs.md).
-- 기본 설정 대비 비교: PPO ent 0.03 — 최다 라인 PPO ent 0.03 100.0% ± 0.0%p vs PPO ent 0.01 (기본) 100.0% ± 0.1%p — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 +0.0%p ± 0.1%p, Welch p = 0.374, 판 단위.; PPO ent 0.05 — 최다 라인 PPO ent 0.05 99.3% ± 2.9%p vs PPO ent 0.01 (기본) 100.0% ± 0.1%p — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 -0.6%p ± 2.9%p, Welch p = 0.447, 판 단위.; PPO lr 0.0001 — 최다 라인 PPO lr 0.0001 100.0% ± 0.1%p vs PPO ent 0.01 (기본) 100.0% ± 0.1%p — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 +0.0%p ± 0.1%p, Welch p = 0.902, 판 단위.; PPO lr 0.001 — 최다 라인 PPO lr 0.001 98.9% ± 4.4%p vs PPO ent 0.01 (기본) 100.0% ± 0.1%p — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 -1.0%p ± 4.4%p, Welch p = 0.419, 판 단위.
+- 기본 설정 대비 비교: PPO ent 0.03 — 최다 라인 PPO ent 0.03 100.0% ± 0.0%p vs PPO ent 0.01 (기본) 100.0% ± 0.1%p — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 +0.0%p ± 0.1%p, Welch p = 0.374, 판 단위.; PPO ent 0.05 — 최다 라인 PPO ent 0.05 99.3% ± 2.9%p vs PPO ent 0.01 (기본) 100.0% ± 0.1%p — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 -0.6%p ± 2.9%p, Welch p = 0.447, 판 단위.; PPO lr 0.0001 — 최다 라인 PPO lr 0.0001 100.0% ± 0.1%p vs PPO ent 0.01 (기본) 100.0% ± 0.1%p — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 +0.0%p ± 0.1%p, Welch p = 0.902, 판 단위.; PPO lr 0.001 — 최다 라인 PPO lr 0.001 98.9% ± 4.4%p vs PPO ent 0.01 (기본) 100.0% ± 0.1%p — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 -1.0%p ± 4.4%p, Welch p = 0.419, 판 단위.; PPO-MF (출력 분리) — 최다 라인 PPO-MF (출력 분리) 100.0% ± 0.0%p vs PPO ent 0.01 (기본) 100.0% ± 0.1%p — 이 표본 수로는 차이가 검출되지 않는다(검정력 제한): 차이 +0.0%p ± 0.1%p, Welch p = 0.374, 판 단위.
 - 3차 파일럿 PPO(계수 0.01)는 단일 라인 100%, 라운드 행동 4개였다(pilot3.md §3).
+- 확장 B1 PPO-MF(행동 출력을 레벨업·리롤·라인·연패 헤드로 분리, 나머지는 기본 PPO와 같음): run 5개 중 5개가 95% 이상 한 라인 (reroll-AD 3개, reroll-AP 2개; tab_ppo_mf.md).
 
 ## 추가 9. PPO 확률적 정책의 라인 엔트로피 (tab_ppo_stochastic.md)
 
@@ -485,6 +541,7 @@ CI: 시드 단위(시드별 1000판 평균의 95% CI). 연패 운영은 PvP 라�
 | PPO ent 0.05 | 3 | 1.183 ± 0.332 | 1.444 ± 0.430 | 0.261 ± 0.104 | 52.1% ± 24.2%p | 83.0% ± 41.8%p | 99.3% ± 2.9%p | 15.247 ± 5.225 | 4.963 ± 0.345 |
 | PPO lr 0.0001 | 3 | 0.369 ± 0.953 | 0.561 ± 1.469 | 0.192 ± 0.516 | 83.1% ± 52.0%p | 100.0% ± 0.0%p | 100.0% ± 0.1%p | 5.200 ± 14.380 | 4.157 ± 0.244 |
 | PPO lr 0.001 | 3 | 0.649 ± 0.302 | 1.152 ± 0.657 | 0.503 ± 0.360 | 63.6% ± 30.2%p | 97.7% ± 6.3%p | 98.9% ± 4.4%p | 10.743 ± 6.287 | 4.083 ± 1.185 |
+| PPO-MF (출력 분리) | 5 | 0.110 ± 0.066 | 0.195 ± 0.140 | 0.085 ± 0.078 | 96.3% ± 2.9%p | 99.8% ± 0.6%p | 100.0% ± 0.0%p | 1.432 ± 1.013 | 4.076 ± 0.629 |
 
 ## 추가 4. 증강 선택 (fig_augment_choice.png, tab_augment_choice.md, tab_augment_by_line.md)
 
@@ -559,31 +616,106 @@ CI: 시드 단위(시드별 1000판 평균의 95% CI). 연패 운영은 PvP 라�
 | DQN − 고밸류봇 | s0 -2.543 ± 0.166, s1 -2.673 ± 0.164, s2 -2.223 ± 0.172, s3 -2.251 ± 0.181, s4 -2.366 ± 0.178 | -2.411 ± 0.240 | 0.0000 | 5/5 |
 | PPO − 빠른고밸류봇 | s0 +0.099 ± 0.194, s1 -0.744 ± 0.179, s2 -0.030 ± 0.189, s3 +0.638 ± 0.193, s4 -0.288 ± 0.185 | -0.065 ± 0.631 | 0.7891 | 2/5 |
 | DQN − PPO (같은 판, 시드 평균 등수끼리) | 판 단위 CI -0.411 ± 0.072 (1000판; 시드 간 분산을 빼므로 참고용) | -0.411 ± 0.620 (Welch, 시드 단위) | 0.1501 | — |
+| DQN − 적응형봇(rv2 규칙) (Holm 가족 밖) | s0 -0.779 ± 0.165, s1 -0.909 ± 0.159, s2 -0.459 ± 0.169, s3 -0.487 ± 0.174, s4 -0.602 ± 0.168 | -0.647 ± 0.240 | 0.0017 | 5/5 |
+| DQN − 적응형봇(과제 규칙) (Holm 가족 밖) | s0 -1.097 ± 0.173, s1 -1.227 ± 0.168, s2 -0.777 ± 0.173, s3 -0.805 ± 0.180, s4 -0.920 ± 0.177 | -0.965 ± 0.240 | 0.0004 | 5/5 |
+
+## 추가 10. 확장 B1 행동 출력 분리 PPO (tab_ppo_mf.md)
+
+## 1. 성적
+
+| 정책 | 평균 등수 | 4등 이내 | 1등 | 7·8등 | 시드 s0–s4 평균 등수 |
+|---|---|---|---|---|---|
+| PPO | 3.962 ± 0.631 | 61.1% ± 13.8%p | 11.0% ± 3.0%p | 12.6% ± 7.7%p | 4.126 / 3.283 / 3.997 / 4.665 / 3.739 |
+| PPO-MF | 4.104 ± 0.571 | 56.9% ± 11.6%p | 11.9% ± 6.4%p | 13.8% ± 4.3%p | 4.301 / 3.652 / 4.505 / 4.495 / 3.566 |
+| DQN | 3.551 ± 0.240 | 71.5% ± 6.1%p | 12.2% ± 2.6%p | 8.9% ± 3.7%p | 3.419 / 3.289 / 3.739 / 3.711 / 3.596 |
+
+
+**짝지은 비교** (등수 차이, 음수 = PPO-MF가 좋음). 시드 칸 = 같은 1000판의 판별 차이 평균 ± 판 단위 95% CI(`*` = CI가 0 제외). 시드 평균 = 시드별 차이의 t CI. Welch = 시드 평균 등수끼리. 시드 k끼리의 짝은 임의다.
+
+| 비교 | s0 | s1 | s2 | s3 | s4 | 시드 평균 | Welch |
+|---|---|---|---|---|---|---|---|
+| PPO-MF − PPO | +0.175 ± 0.173 * | +0.369 ± 0.152 * | +0.508 ± 0.170 * | -0.170 ± 0.154 * | -0.173 ± 0.172 * | +0.142 ± 0.384 | t=0.46, df=7.9, p=0.66 |
+| PPO-MF − DQN | +0.882 ± 0.166 * | +0.363 ± 0.154 * | +0.766 ± 0.166 * | +0.784 ± 0.165 * | -0.030 ± 0.166 | +0.553 ± 0.474 | t=2.48, df=5.4, p=0.05 |
+
+
+## 2. 학습 중 엔트로피 (runs/<run>/train_log.csv)
+
+결합 엔트로피 = 정책 엔트로피(PPO-MF는 활성 헤드 엔트로피의 합 = 96 결합분포의 엔트로피). 라인 헤드 = 6개 라인 헤드의 엔트로피(최대 ln 6 = 1.79). 4M 헤드별 = 마지막 기록의 레벨업/리롤 기준/라인/연패 헤드.
+
+| 정책 | run | 결합 첫 기록 | 결합 0.4M | 결합 4M | 결합 < 1.0 도달 | 라인 헤드 0.05M / 0.1M / 0.2M | 라인 헤드 < 0.2 도달 | 4M 헤드별 (레벨업/리롤/라인/연패) |
+|---|---|---|---|---|---|---|---|---|
+| PPO | main_ppo_s0_ranker | 3.26 | 0.49 | 0.45 | 0.21M | — | — | — |
+| PPO | main_ppo_s1_ranker | 3.25 | 0.61 | 0.65 | 0.23M | — | — | — |
+| PPO | main_ppo_s2_ranker | 3.27 | 0.65 | 0.60 | 0.19M | — | — | — |
+| PPO | main_ppo_s3_ranker | 3.23 | 0.53 | 0.86 | 0.16M | — | — | — |
+| PPO | main_ppo_s4_ranker | 3.28 | 0.89 | 0.87 | 0.26M | — | — | — |
+| PPO-MF | ppo-mf_ppo_mf_s0_ranker | 3.25 | 1.09 | 0.70 | 0.62M | 1.70 / 1.29 / 0.97 | 0.63M | 0.28 / 0.65 / 0.14 / 0.01 |
+| PPO-MF | ppo-mf_ppo_mf_s1_ranker | 3.22 | 0.82 | 0.66 | 0.26M | 1.46 / 0.80 / 0.19 | 0.18M | 0.24 / 0.71 / 0.12 / 0.00 |
+| PPO-MF | ppo-mf_ppo_mf_s2_ranker | 3.27 | 0.88 | 0.68 | 0.16M | 1.69 / 0.87 / 0.33 | 0.17M | 0.29 / 0.68 / 0.12 / 0.00 |
+| PPO-MF | ppo-mf_ppo_mf_s3_ranker | 3.28 | 0.44 | 0.67 | 0.15M | 1.27 / 0.66 / 0.19 | 0.16M | 0.19 / 0.59 / 0.17 / 0.01 |
+| PPO-MF | ppo-mf_ppo_mf_s4_ranker | 3.27 | 0.91 | 0.43 | 0.23M | 1.51 / 1.32 / 0.14 | 0.19M | 0.21 / 0.49 / 0.02 / 0.00 |
+
+
+## 3. 조건부 행동 (시드별)
+
+재료→캐리 = (AP≥2×AD 구간 AP 캐리 비율) − (AD≥2×AP 구간), 두 구간 모두 결정 20개 이상일 때. 첫 회전초밥 전 = 2-1~2-3. 리롤 도우미 선택률 = 제시됐을 때 고른 비율(scripts/eval_augments.py). DiD = 획득 후 3결정 − 획득 전 3결정의 리롤 라인 초과분(판 단위 95% CI, 괄호 = 획득 판 수). 경합 = 5-1에서 같은 종류 안의 덜 붐비는 캐리 유형을 고른 비율(동률 제외). PPO-MF·PPO가 캐리 유형을 한쪽에 고정하면 이 비율은 경합 반응이 아니라 고정된 쪽이 덜 붐비는지로 정해진다.
+
+| 정책 | 시드 | 재료→캐리 (첫 회전초밥 전) | 재료→캐리 (2-1 이후) | 리롤 도우미 선택률 | 리롤 도우미 DiD (획득 판) | 경합: 덜 붐비는 유형 |
+|---|---|---|---|---|---|---|
+| PPO | 0 | +0%p | +0%p | 92% | +4.2 ± 0.8%p (465) | 73% |
+| PPO | 1 | +0%p | +17%p | 0% | — (1) | 71% |
+| PPO | 2 | +0%p | +0%p | 99% | +0.0 ± 0.0%p (517) | 72% |
+| PPO | 3 | +0%p | +0%p | 95% | +0.0 ± 0.0%p (497) | 34% |
+| PPO | 4 | -0%p | -0%p | 4% | +12.9 ± 8.0%p (28) | 36% |
+| PPO-MF | 0 | +0%p | +0%p | 98% | +0.3 ± 0.9%p (492) | 37% |
+| PPO-MF | 1 | +0%p | +0%p | 98% | +0.0 ± 0.0%p (482) | 75% |
+| PPO-MF | 2 | +0%p | +0%p | 95% | +0.0 ± 0.0%p (483) | 35% |
+| PPO-MF | 3 | +0%p | +0%p | 93% | -0.1 ± 0.4%p (452) | 33% |
+| PPO-MF | 4 | +0%p | +0%p | 100% | +0.0 ± 0.0%p (501) | 73% |
+| DQN | 0 | +22%p | +51%p | 61% | +9.1 ± 3.7%p (329) | 77% |
+| DQN | 1 | +28%p | +63%p | 0% | — (2) | 59% |
+| DQN | 2 | +34%p | +66%p | 77% | +13.7 ± 3.3%p (394) | 76% |
+| DQN | 3 | +21%p | +43%p | 86% | +4.7 ± 2.0%p (449) | 78% |
+| DQN | 4 | +35%p | +51%p | 75% | +11.2 ± 2.7%p (388) | 80% |
+
+
+시드 평균 ± 95% CI (DiD는 획득 판 20개 이상 시드만):
+
+| 정책 | 재료→캐리 (첫 회전초밥 전) | 재료→캐리 (2-1 이후) | 리롤 도우미 DiD | 경합: 덜 붐비는 유형 |
+|---|---|---|---|---|
+| PPO | -0.0% ± 0.1%p (시드 5, 양수 0) | 3.3% ± 9.2%p (시드 5, 양수 1) | 4.3% ± 9.7%p (시드 4, 양수 2) | 57.4% ± 25.1%p (시드 5, 양수 5) |
+| PPO-MF | 0.0% ± 0.0%p (시드 5, 양수 0) | 0.0% ± 0.0%p (시드 5, 양수 0) | 0.0% ± 0.2%p (시드 5, 양수 1) | 50.4% ± 26.5%p (시드 5, 양수 5) |
+| DQN | 28.2% ± 8.2%p (시드 5, 양수 5) | 55.0% ± 12.0%p (시드 5, 양수 5) | 9.7% ± 6.1%p (시드 4, 양수 4) | 74.0% ± 10.5%p (시드 5, 양수 5) |
 
 ## 생성물
 
-fig_learning_curves.png, fig_main_bars.png, tab_main.md, fig_reward_ablation.png, fig_hparams.png, tab_lobby_variants.md, fig_line_by_augment.png, fig_tier_pattern.png, fig_free_reroll_line.png, fig_dmg_by_items.png, fig_commit_round.png, fig_lossstreak_by_early_power.png, tab_loss_streak.md, fig_level_timeline.png, fig_decision_time_conditioning.png, tab_decision_time_seeds.md, tab_decision_time.md, fig_contention.png, tab_contention.md, tab_contention_material.md, tab_contention_all.md, fig_kind_contention.png, tab_kind_contention.md, tab_env_iterations.md, fig_ppo_entropy.png, tab_ppo_entropy.md, tab_ppo_runs.md, tab_ppo_stochastic.md, fig_augment_choice.png, tab_augment_choice.md, tab_augment_by_line.md, tab_stat_tests.md
+fig_learning_curves.png, fig_main_bars.png, tab_main.md, fig_reward_ablation.png, fig_hparams.png, tab_lobby_variants.md, fig_line_by_augment.png, fig_tier_pattern.png, fig_free_reroll_line.png, fig_dmg_by_items.png, fig_commit_round.png, fig_lossstreak_by_early_power.png, tab_loss_streak.md, fig_level_timeline.png, fig_decision_time_conditioning.png, tab_decision_time_seeds.md, tab_decision_time.md, fig_contention.png, tab_contention.md, tab_contention_material.md, tab_contention_all.md, fig_kind_contention.png, tab_kind_contention.md, tab_env_iterations.md, fig_ppo_entropy.png, tab_ppo_entropy.md, tab_ppo_runs.md, tab_ppo_stochastic.md, fig_augment_choice.png, tab_augment_choice.md, tab_augment_by_line.md, tab_stat_tests.md, tab_ppo_mf.md
 
 ## 로그 (건너뛴 분석 포함)
 
-- run 41개 사용: hp-extra_dqn_s0_lr3e-4, hp-extra_dqn_s0_ranker_centered, hp-extra_dqn_s1_lr3e-4, hp-extra_dqn_s1_ranker_centered, hp-extra_dqn_s2_lr3e-4, hp-extra_dqn_s2_ranker_centered, hp-extra_dqn_s3_ranker_centered, hp-extra_dqn_s4_ranker_centered, hp-extra_ppo_s0_lr1e-3, hp-extra_ppo_s0_lr1e-4, hp-extra_ppo_s1_lr1e-3, hp-extra_ppo_s1_lr1e-4, hp-extra_ppo_s2_lr1e-3, hp-extra_ppo_s2_lr1e-4, hp-min_dqn_s0_eps0.1, hp-min_dqn_s1_eps0.1, hp-min_dqn_s2_eps0.1, hp-min_ppo_s0_ent0.03, hp-min_ppo_s0_ent0.05, hp-min_ppo_s1_ent0.03, hp-min_ppo_s1_ent0.05, hp-min_ppo_s2_ent0.03, hp-min_ppo_s2_ent0.05, lobby-gen_dqn_s0_random, lobby-gen_dqn_s1_random, lobby-gen_dqn_s2_random, main_dqn_s0_ranker, main_dqn_s1_ranker, main_dqn_s2_ranker, main_dqn_s3_ranker, main_dqn_s4_ranker, main_ppo_s0_ranker, main_ppo_s1_ranker, main_ppo_s2_ranker, main_ppo_s3_ranker, main_ppo_s4_ranker, reward_dqn_s0_symmetric, reward_dqn_s1_symmetric, reward_dqn_s2_symmetric, reward_dqn_s3_symmetric, reward_dqn_s4_symmetric
+- run 46개 사용: hp-extra_dqn_s0_lr3e-4, hp-extra_dqn_s0_ranker_centered, hp-extra_dqn_s1_lr3e-4, hp-extra_dqn_s1_ranker_centered, hp-extra_dqn_s2_lr3e-4, hp-extra_dqn_s2_ranker_centered, hp-extra_dqn_s3_ranker_centered, hp-extra_dqn_s4_ranker_centered, hp-extra_ppo_s0_lr1e-3, hp-extra_ppo_s0_lr1e-4, hp-extra_ppo_s1_lr1e-3, hp-extra_ppo_s1_lr1e-4, hp-extra_ppo_s2_lr1e-3, hp-extra_ppo_s2_lr1e-4, hp-min_dqn_s0_eps0.1, hp-min_dqn_s1_eps0.1, hp-min_dqn_s2_eps0.1, hp-min_ppo_s0_ent0.03, hp-min_ppo_s0_ent0.05, hp-min_ppo_s1_ent0.03, hp-min_ppo_s1_ent0.05, hp-min_ppo_s2_ent0.03, hp-min_ppo_s2_ent0.05, lobby-gen_dqn_s0_random, lobby-gen_dqn_s1_random, lobby-gen_dqn_s2_random, main_dqn_s0_ranker, main_dqn_s1_ranker, main_dqn_s2_ranker, main_dqn_s3_ranker, main_dqn_s4_ranker, main_ppo_s0_ranker, main_ppo_s1_ranker, main_ppo_s2_ranker, main_ppo_s3_ranker, main_ppo_s4_ranker, ppo-mf_ppo_mf_s0_ranker, ppo-mf_ppo_mf_s1_ranker, ppo-mf_ppo_mf_s2_ranker, ppo-mf_ppo_mf_s3_ranker, ppo-mf_ppo_mf_s4_ranker, reward_dqn_s0_symmetric, reward_dqn_s1_symmetric, reward_dqn_s2_symmetric, reward_dqn_s3_symmetric, reward_dqn_s4_symmetric
 - DQN, 리롤 도우미: 획득 판 20개 미만 run 제외(시드 CI) — main_dqn_s1_ranker(2판)
 - PPO, 리롤 도우미: 획득 판 20개 미만 run 제외(시드 CI) — main_ppo_s1_ranker(1판)
 - PPO, 리롤 뭉치: 획득 판 20개 미만 run 제외(시드 CI) — main_ppo_s1_ranker(11판)
-- tab_ppo_stochastic: main_ppo_s0_ranker 100판 11s
-- tab_ppo_stochastic: main_ppo_s1_ranker 100판 5s
-- tab_ppo_stochastic: main_ppo_s2_ranker 100판 5s
-- tab_ppo_stochastic: main_ppo_s3_ranker 100판 5s
-- tab_ppo_stochastic: main_ppo_s4_ranker 100판 5s
-- tab_ppo_stochastic: hp-min_ppo_s0_ent0.03 100판 4s
-- tab_ppo_stochastic: hp-min_ppo_s1_ent0.03 100판 4s
-- tab_ppo_stochastic: hp-min_ppo_s2_ent0.03 100판 5s
-- tab_ppo_stochastic: hp-min_ppo_s0_ent0.05 100판 4s
-- tab_ppo_stochastic: hp-min_ppo_s1_ent0.05 100판 4s
-- tab_ppo_stochastic: hp-min_ppo_s2_ent0.05 100판 7s
-- tab_ppo_stochastic: hp-extra_ppo_s0_lr1e-4 100판 5s
-- tab_ppo_stochastic: hp-extra_ppo_s1_lr1e-4 100판 5s
-- tab_ppo_stochastic: hp-extra_ppo_s2_lr1e-4 100판 5s
-- tab_ppo_stochastic: hp-extra_ppo_s0_lr1e-3 100판 4s
-- tab_ppo_stochastic: hp-extra_ppo_s1_lr1e-3 100판 4s
-- tab_ppo_stochastic: hp-extra_ppo_s2_lr1e-3 100판 5s
+- tab_ppo_stochastic: main_ppo_s0_ranker 100판 4s
+- tab_ppo_stochastic: main_ppo_s1_ranker 100판 3s
+- tab_ppo_stochastic: main_ppo_s2_ranker 100판 2s
+- tab_ppo_stochastic: main_ppo_s3_ranker 100판 2s
+- tab_ppo_stochastic: main_ppo_s4_ranker 100판 2s
+- tab_ppo_stochastic: hp-min_ppo_s0_ent0.03 100판 2s
+- tab_ppo_stochastic: hp-min_ppo_s1_ent0.03 100판 2s
+- tab_ppo_stochastic: hp-min_ppo_s2_ent0.03 100판 2s
+- tab_ppo_stochastic: hp-min_ppo_s0_ent0.05 100판 2s
+- tab_ppo_stochastic: hp-min_ppo_s1_ent0.05 100판 2s
+- tab_ppo_stochastic: hp-min_ppo_s2_ent0.05 100판 2s
+- tab_ppo_stochastic: hp-extra_ppo_s0_lr1e-4 100판 3s
+- tab_ppo_stochastic: hp-extra_ppo_s1_lr1e-4 100판 2s
+- tab_ppo_stochastic: hp-extra_ppo_s2_lr1e-4 100판 2s
+- tab_ppo_stochastic: hp-extra_ppo_s0_lr1e-3 100판 2s
+- tab_ppo_stochastic: hp-extra_ppo_s1_lr1e-3 100판 2s
+- tab_ppo_stochastic: hp-extra_ppo_s2_lr1e-3 100판 2s
+- tab_ppo_stochastic: ppo-mf_ppo_mf_s0_ranker 100판 3s
+- tab_ppo_stochastic: ppo-mf_ppo_mf_s1_ranker 100판 4s
+- tab_ppo_stochastic: ppo-mf_ppo_mf_s2_ranker 100판 4s
+- tab_ppo_stochastic: ppo-mf_ppo_mf_s3_ranker 100판 3s
+- tab_ppo_stochastic: ppo-mf_ppo_mf_s4_ranker 100판 4s

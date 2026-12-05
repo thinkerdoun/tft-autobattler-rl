@@ -15,8 +15,8 @@
   - 환경에 넘기는 행동은 기존과 같은 96 공간 정수다. 롤아웃, GAE, 클리핑, advantage 정규화, 옵티마이저는 `PPOAgent`를 그대로 상속한다. 바꾼 것은 분포(`_dist`)뿐이다.
 - 하이퍼파라미터는 main PPO와 같다: lr 3e-4, ent_coef 0.01(헤드 합 엔트로피에 그대로 적용), n_steps 256, epochs 4, minibatch 512, clip 0.2, γ 0.995, λ 0.95. 학습은 4M 스텝, n_envs 8, ranker 보상, 기본 로비, 시드 0–4다.
 - 평가는 main과 같다. 기본 로비 1000판(seed 12345–13344, greedy), `eval_contention.py`와 `eval_augments.py`를 돌렸다. 로비 변형 평가는 생략했다.
-- 확률적 정책 측정은 rv1(`docs/review/rv1_methodology.md`)의 방식을 다시 구현했다. 샘플링 정책으로 100판(seed 900000+)을 돌리고, 라운드 결정마다 96 결합확률을 라인 6종으로 주변화한다. 재구현 검증: main_ppo_s0에서 라인 엔트로피 0.230(rv1 0.24), 최대 라인 확률 중앙값 0.9984(0.9985), 판당 라인 전환 3.6(3.6)이다.
-- 조건부 행동 지표는 `scripts/analyze.py`(커밋 0a13f44)의 `event_study`, `mat_pair_diff`, `contention_frame`, `augment_frame`을 그대로 불러 계산했다. main PPO·DQN 값은 `results/summary.md`와 같다. 이 분석 스크립트는 저장소에 넣지 않았다(분석 파일은 다른 작업에서 수정 중).
+- 확률적 정책 측정은 외부 검토(방법론 검토)의 방식을 다시 구현했다. 샘플링 정책으로 100판(seed 900000+)을 돌리고, 라운드 결정마다 96 결합확률을 라인 6종으로 주변화한다. 재구현 검증: main_ppo_s0에서 라인 엔트로피 0.230(rv1 0.24), 최대 라인 확률 중앙값 0.9984(0.9985), 판당 라인 전환 3.6(3.6)이다.
+- 조건부 행동 지표는 `scripts/analyze.py`(커밋 0a13f44)의 `event_study`, `mat_pair_diff`, `contention_frame`, `augment_frame`을 그대로 불러 계산했다. main PPO·DQN 값은 `results/summary.md`와 같다. 이 표들은 이후 `scripts/analyze.py`에 통합했다(`figures/tab_ppo_mf.md`, 확률적 라인 엔트로피는 `figures/tab_ppo_stochastic.md`; 다시 계산해도 같은 값).
 
 ## 1. 성적 (기본 로비 1000판, greedy, 시드 평균 ± 95% CI(t, df=4))
 

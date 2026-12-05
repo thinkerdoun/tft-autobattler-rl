@@ -21,6 +21,11 @@
 | PPO lr 0.001 | hp-extra_ppo_s0_lr1e-3 | fourcost-AP | 100.0% | 1 | 21 | 0% | 3.795 |
 | PPO lr 0.001 | hp-extra_ppo_s1_lr1e-3 | reroll-AP | 96.9% | 1 | 17 | 0% | 4.313 |
 | PPO lr 0.001 | hp-extra_ppo_s2_lr1e-3 | fourcost-AD | 99.9% | 1 | 29 | 14% | 3.445 |
+| PPO-MF (출력 분리) | ppo-mf_ppo_mf_s0_ranker | reroll-AD | 100.0% | 1 | 10 | 0% | 4.301 |
+| PPO-MF (출력 분리) | ppo-mf_ppo_mf_s1_ranker | reroll-AP | 100.0% | 1 | 8 | 0% | 3.652 |
+| PPO-MF (출력 분리) | ppo-mf_ppo_mf_s2_ranker | reroll-AD | 100.0% | 1 | 8 | 0% | 4.505 |
+| PPO-MF (출력 분리) | ppo-mf_ppo_mf_s3_ranker | reroll-AD | 100.0% | 1 | 10 | 0% | 4.495 |
+| PPO-MF (출력 분리) | ppo-mf_ppo_mf_s4_ranker | reroll-AP | 100.0% | 1 | 8 | 0% | 3.566 |
 | DQN 기본 (참고) | main_dqn_s0_ranker | fourcost-AP | 40.3% | 5 | 89 | 27% | 3.419 |
 | DQN 기본 (참고) | main_dqn_s1_ranker | fourcost-AD | 45.5% | 4 | 89 | 21% | 3.289 |
 | DQN 기본 (참고) | main_dqn_s2_ranker | reroll-AP | 35.9% | 6 | 91 | 31% | 3.739 |
