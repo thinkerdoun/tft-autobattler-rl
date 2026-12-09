@@ -1124,6 +1124,12 @@ def build(v2_results: Path | None = None) -> Deck:
         learned.append(("-", "**v2.1 재실험(슬라이드 31–32)**: v1의 증강 결론은 결함 있는 환경에 한정된다. DQN의 재료 → 캐리 반응과 최강 봇 대비 우위(−0.40등, 5/5)는 v2.1에서도 유지되지만, 같은 설정의 v2 재학습에서는 봇 대비 우위가 검출되지 않아 경계에 있는 결론이다."))
     text(s, MX, 4.55, CW, 2.35, learned, size=13 if v2_results is not None else 14, color=WHITE,
          space_after=4 if v2_results is not None else 6, margin=0)
+    if v2_results is not None:
+        text(s, MX, 6.5, CW, 0.5, [
+            "연패·반등: v2.1에서 DQN은 3연패 이상 판의 60%에서 이후 3연승으로 반등한다(반등 판 평균 3.58등, 4등 안 71%). "
+            "하지만 일부러 고른 연패 운영은 이득이 없다(사용한 판 3.97등 vs 3.89등, PPO는 사용 0%). "
+            "회전초밥 우선권의 보상이 약하고 패배 피해가 실제 수준이라 '하이리턴'이 구현되지 않은 환경 한계다. 출처: results/v21/loss_streak_comeback.md",
+        ], size=11, color=LINE, margin=0)
 
     # 30. 한계와 개선 --------------------------------------------------------
     s = d.new("한계와 개선 방향", "7 · 토의와 결론")
