@@ -10,7 +10,7 @@
   # 봇 기준선 5종 평가
   powershell -File scripts/run_experiments.ps1 -Group bots -Mode eval
   # 환경 v2 (브랜치 env-v2): 학습 3M, 평가는 results/v2/eval에 default 로비 + 경합·증강
-  powershell -File scripts/run_experiments.ps1 -Group v2-main -TotalSteps 3000000 -Parallel 4
+  powershell -File scripts/run_experiments.ps1 -Group v2-main -TotalSteps 4000000 -Parallel 5
   powershell -File scripts/run_experiments.ps1 -Group v2-main,v2-bots -Mode eval
 
   학습 출력: runs/<group>_<algo>_s<seed>_<tag>/ , 콘솔 로그: runs/exp_logs/<name>.log
@@ -69,9 +69,9 @@ function Get-Runs($g) {
         'ppo-mf' {  # 확장 B1: 행동 출력 분리 PPO
             foreach ($s in 0..4) { New-Run $g 'ppo_mf' $s 'ranker' @('--reward', 'ranker') @() }
         }
-        'v2-main' {  # 환경 v2 (config.ENV_VERSION=2): DQN 5시드 + PPO 3시드
+        'v2-main' {  # 환경 v2 (config.ENV_VERSION=2): DQN 5시드 먼저, 그다음 PPO 5시드 (v1 main과 같은 4M 스텝)
             foreach ($s in 0..4) { New-Run 'v2_main' 'dqn' $s 'ranker' @('--reward', 'ranker') @() }
-            foreach ($s in 0..2) { New-Run 'v2_main' 'ppo' $s 'ranker' @('--reward', 'ranker') @() }
+            foreach ($s in 0..4) { New-Run 'v2_main' 'ppo' $s 'ranker' @('--reward', 'ranker') @() }
         }
     }
 }
@@ -91,7 +91,7 @@ foreach ($g in $Group) {
     } elseif ($g -in 'v2-main', 'v2-bots') {
         # 환경 v2: default 로비 1000판 + 경합 + 증강, 출력 results/v2/eval
         $policies = if ($g -eq 'v2-bots') {
-            foreach ($b in 'reroll', 'fourcost', 'highvalue', 'fasthv', 'random', 'adaptive_rv2') { [pscustomobject]@{ Tag = "bot_$b"; Policy = "bot:$b" } }
+            foreach ($b in 'reroll', 'fourcost', 'highvalue', 'fasthv', 'random') { [pscustomobject]@{ Tag = "bot_$b"; Policy = "bot:$b" } }  # adaptive_rv2: intervene.run_adaptive (로비 참조 필요)
         } else {
             foreach ($r in Get-Runs $g) { [pscustomobject]@{ Tag = $r.Name; Policy = "runs/$($r.Name)/model.pt" } }
         }
