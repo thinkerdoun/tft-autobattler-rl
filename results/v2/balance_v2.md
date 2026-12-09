@@ -1,7 +1,7 @@
 # 환경 v2 밸런스 검증 (G1)
 
-- 브랜치 `env-v2`, 스펙 `docs/superpowers/specs/2026-12-09-env-v2-design.md`. v2 = `config.ENV_VERSION=2`(기본값).
-- 명령: `uv run python scripts/balance_check.py --games 2000 --seed 0 --out ...` (v2), 같은 명령에 `TFTRL_ENV_VERSION=1`(v1 참고, `balance_v1_ref.md`).
+- 브랜치 `env-v2`, 스펙 `docs/superpowers/specs/2026-12-09-env-v2-design.md`. v2 = `config.ENV_VERSION=2`(브랜치에서는 기본값이었고, main 병합 후 기본값은 1이라 `TFTRL_ENV_VERSION=2`로 켠다).
+- 명령: `TFTRL_ENV_VERSION=2 uv run python scripts/balance_check.py --games 2000 --seed 0 --out ...` (v2), 같은 명령에 `TFTRL_ENV_VERSION=1`(v1 참고, `balance_v1_ref.md`).
 - 로비: 0번 좌석 = 라인 봇 4종(리롤·4코·고밸류·빠른고밸류)을 판마다 번갈아 + 기본 로비 7명. 봇만 있는 대전이다(RL 정책 아님).
 - 아래 "요약"과 "조정 이력"은 손으로 쓴 것이고, 그 아래 "자동 생성 리포트"는 스크립트 출력 그대로다.
 

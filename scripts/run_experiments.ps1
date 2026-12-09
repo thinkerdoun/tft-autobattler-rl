@@ -9,7 +9,7 @@
   powershell -File scripts/run_experiments.ps1 -Group main -Mode eval
   # 봇 기준선 5종 평가
   powershell -File scripts/run_experiments.ps1 -Group bots -Mode eval
-  # 환경 v2 (브랜치 env-v2): 학습 3M, 평가는 results/v2/eval에 default 로비 + 경합·증강
+  # 환경 v2 (TFTRL_ENV_VERSION=2 자동 설정): 학습 4M, 평가는 results/v2/eval에 default 로비 + 경합·증강
   powershell -File scripts/run_experiments.ps1 -Group v2-main -TotalSteps 4000000 -Parallel 5
   powershell -File scripts/run_experiments.ps1 -Group v2-main,v2-bots -Mode eval
 
@@ -69,7 +69,7 @@ function Get-Runs($g) {
         'ppo-mf' {  # 확장 B1: 행동 출력 분리 PPO
             foreach ($s in 0..4) { New-Run $g 'ppo_mf' $s 'ranker' @('--reward', 'ranker') @() }
         }
-        'v2-main' {  # 환경 v2 (config.ENV_VERSION=2): DQN 5시드 먼저, 그다음 PPO 5시드 (v1 main과 같은 4M 스텝)
+        'v2-main' {  # 환경 v2 (TFTRL_ENV_VERSION=2, 아래 Start-Job1에서 설정): DQN 5시드 먼저, 그다음 PPO 5시드 (v1 main과 같은 4M 스텝)
             foreach ($s in 0..4) { New-Run 'v2_main' 'dqn' $s 'ranker' @('--reward', 'ranker') @() }
             foreach ($s in 0..4) { New-Run 'v2_main' 'ppo' $s 'ranker' @('--reward', 'ranker') @() }
         }
@@ -142,7 +142,9 @@ $running = @()
 function Start-Job1($j) {
     $log = "runs/exp_logs/$($j.Name).log"
     if (Test-Path $log) { Move-Item $log "runs/exp_logs/$($j.Name).try$($j.Attempt - 1).log" -Force -ErrorAction SilentlyContinue }
-    $cmd = 'uv run python ' + (($j.Args | ForEach-Object { "$_" }) -join ' ') + " > `"$log`" 2>&1"
+    # 환경 버전: v2 작업(runs/v2_main_*, results/v2/…)은 TFTRL_ENV_VERSION=2, 나머지는 1 (config 기본값 1)
+    $ver = if ($j.Done -match '(^|/)(runs/v2_main_|results/v2/)') { '2' } else { '1' }
+    $cmd = "set `"TFTRL_ENV_VERSION=$ver`" && uv run python " + (($j.Args | ForEach-Object { "$_" }) -join ' ') + " > `"$log`" 2>&1"
     $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', $cmd -WindowStyle Hidden -PassThru
     Write-Host "$(Get-Date -Format 'MM-dd HH:mm:ss') start  $($j.Name) (attempt $($j.Attempt), pid $($p.Id))"
     [pscustomobject]@{ Job = $j; Proc = $p; Start = Get-Date }
