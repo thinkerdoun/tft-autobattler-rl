@@ -47,12 +47,19 @@ def craftable_items(p: PlayerState) -> set[Item]:
     return out
 
 
+def is_pve_round(stage: int | None, rnd: int | None) -> bool:
+    """몬스터(PvE) 라운드: 1-2~1-4와 x-7 (lobby.SCHEDULE과 같은 규칙)."""
+    return stage == 1 or rnd == 7
+
+
 def action_mask(phase: Phase, p: PlayerState, ctx: dict) -> np.ndarray:
     m = np.zeros(ACTION_DIM, dtype=bool)
     if phase == Phase.ROUND:
         m[:48] = True
         if p.level < config.MAX_LEVEL:
             m[48:] = True
+        if config.ENV_VERSION >= 3 and is_pve_round(ctx.get("stage"), ctx.get("round")):
+            m[1::2] = False  # v2.1: PvE 라운드에서 연패 운영(홀수 인덱스) 금지
     elif phase == Phase.AUGMENT:
         m[:len(ctx.get("offers", [None] * 3))] = True
     elif phase == Phase.CRAFT:

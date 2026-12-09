@@ -6,7 +6,8 @@
 import os
 
 # ---------------------------------------------------------------- 환경 버전
-# 1 = v1(보드 파워 v3, 커밋 bf3715e와 같은 동작), 2 = v2(감사 수정 F1–F6, docs/superpowers/specs/2026-12-09-env-v2-design.md).
+# 1 = v1(보드 파워 v3, 커밋 bf3715e와 같은 동작), 2 = v2(감사 수정 F1–F6, docs/superpowers/specs/2026-12-09-env-v2-design.md),
+# 3 = v2.1(v2 + PvE 라운드의 ROUND 결정에서 연패 운영 행동 마스크, actions.action_mask). v3은 v2 규칙을 모두 포함한다.
 # v2 전용 수치는 아래 각 절의 `*_V2` 상수. ENV_VERSION=1이면 v2 상수는 쓰이지 않는다.
 # 기본값 1(보고서 본문 v1 결과 재현). v2는 환경 변수 TFTRL_ENV_VERSION=2로 켠다(하위 프로세스 벡터 환경에도 전달됨).
 ENV_VERSION = int(os.environ.get("TFTRL_ENV_VERSION", "1"))
