@@ -2,13 +2,13 @@
 
     uv run python scripts/make_report.py            # report/report.pptx
     uv run python scripts/make_report.py --check    # 생성 후 도형 위치·이미지 경로 검사만 출력
-    uv run python scripts/make_report.py --v2-results results/v21/v1_vs_v21.md   # 최종본: 슬라이드 31–32 = v2.1 환경 재실험
+    uv run python scripts/make_report.py --v2-results results/v21/v1_vs_v21.md   # 최종본: 슬라이드 31–33 = v2.1 환경 재실험
 
 수치와 판정은 results/summary.md(사람이 다듬은 해석 블록), results/intervention.md, results/b1_ppo_mf.md,
 figures/tab_stat_tests.md에서 그대로 옮겼다. 환경 감사 슬라이드(29–30)는 summary.md §13에서 옮겼다.
 --v2-results가 있으면 슬라이드 31–32가 'v2.1 환경 재실험'(results/v21/v1_vs_v21.md, results/v21/balance_v21.md, v2 밸런스는
 results/v2/balance_v2.md에서 옮김; v2.1 = v2 + PvE 연패 운영 금지, 이전 v2 결과는 results/v2/에 보존)이고
-본문 34장, 없으면 슬라이드 31이 '향후 과제: v2 수정 목록 F1–F6'(스펙 docs/superpowers/specs/2026-12-09-env-v2-design.md)이고
+슬라이드 33이 '학습된 에이전트끼리 대결'(results/v21/agent_vs_agent.md)이며 본문 35장, 없으면 슬라이드 31이 '향후 과제: v2 수정 목록 F1–F6'(스펙 docs/superpowers/specs/2026-12-09-env-v2-design.md)이고
 본문 33장이다. 그 뒤에 부록(구분 장, A1–A4, 참고문헌).
 그림은 figures/*.png, 뷰어 화면은 viewer/screenshots/*.png를 쓴다. 16:9(13.333 × 7.5 in), 글꼴 맑은 고딕.
 """
@@ -1078,6 +1078,29 @@ def build(v2_results: Path | None = None) -> Deck:
             ("-", "**주의**: p는 보정 전. 짝지은 = 같은 판 (에이전트 − 봇) 등수의 시드별 평균, 시드 단위 t. 환경 사이 평균 등수 차(DQN +0.36, p = 0.013)는 로비 안 위치 차다. DiD는 사후 규칙(획득 판 ≥ 20)."),
         ], size=11, color=MUTED, space_after=2, margin=0)
         text(s, MX, 6.9, CW, 0.22, src, size=10, color=MUTED, margin=0)
+
+        # 33. 학습된 에이전트끼리 대결 (results/v21/agent_vs_agent.md) ----------------
+        s = d.new("학습된 에이전트끼리 대결: 봇 로비의 강약 순서가 유지된다", "7 · 토의 — v2.1 환경 재실험")
+        table(s, MX, TOP - 0.1, CW, [3.1, 3.4, 1.5, 4.2], [
+            ["로비 구성 (각 500판, 좌석 무작위)", "평균 등수 (판 단위 95% CI)", "4등 안", "판별 짝지은 차이"],
+            ["A. DQN s0–4 + PPO s0–2", "DQN 5석 4.40 ± 0.06 / PPO 3석 4.66 ± 0.10", "52 / 47%",
+             "DQN − PPO **−0.26 ± 0.15**. 단 1위 정책은 ppo_s2 (3.70)"],
+            ["", "ppo_s0 5.06 · ppo_s1 5.24 · dqn 시드 4.22–4.59", "", "순위는 봇 로비 순위와 같음 (ρ = 0.97)"],
+            ["B. DQN s2 × 8 (미러)", "라인 6종 비율 봇 로비 대비 −5.3 ~ +4.3%p, 판마다 4–5종", "—",
+             "같은 라인 경쟁자 1명당 **+0.09등** (0.03–0.15)"],
+            ["", "캐리 2성 이상 21.5% (A·C 로비 24–29%)", "", "레벨·연패 모드·게임 길이는 거의 같음"],
+            ["C. DQN s0, s2 + PPO s0, s1 + 봇 4", "DQN 2석 3.94 ± 0.13 / PPO 2석 5.04 ± 0.12", "63 / 39%",
+             "DQN − 적응형 rv2 **−0.68 ± 0.26**, PPO − 빠른고밸류 +0.51 ± 0.26"],
+            ["", "학습 4석 4.49 ± 0.07 / 봇 4석 4.51 ± 0.07", "51 / 49%", "학습 − 봇 −0.02 ± 0.15 (차이 없음)"],
+        ], size=12, row_h=0.47, first_col_bold=True, zebra=False, highlight={3: PANEL, 4: PANEL})
+        text(s, MX, 5.0, CW, 1.85, [
+            ("-", "**(a) DQN 대 PPO**: DQN이 평균 0.26등 앞서지만 시드 차이가 더 크다(ppo_s2가 1위, ppo_s0·s1이 최하위). 봇 상대로 강했던 정책이 학습 정책 상대로도 강하다."),
+            ("-", "**(b) 미러**: 같은 정책 8명이어도 라인이 4–5종으로 퍼지고, 덱 경합 손해는 작지만(경쟁자 1명당 +0.09등) 정책이 피하지 않는다. **(c) 봇과 한 로비**: DQN은 모든 봇보다 앞, PPO s0·s1은 모든 봇보다 뒤."),
+            ("-", "**한계**: 모두 고정 봇 상대로만 학습해 학습 정책은 분포 밖 상대다(일반화 측정). 학습 상대를 넣는 **셀프 플레이 학습은 향후 과제**다."),
+        ], size=13, space_after=4, margin=0)
+        text(s, MX, 6.9, CW, 0.22,
+             "출처: results/v21/agent_vs_agent.md, agent_vs_agent_{A,B,C}.csv (scripts/agent_league_eval.py, v2.1, greedy, 재학습 없음, 보정 전)",
+             size=10, color=MUTED, margin=0)
     else:
         s = d.new("향후 과제: v2 환경 수정 목록 F1–F6", "7 · 토의 — 향후 과제")
         table(s, MX, TOP - 0.1, CW, [0.55, 5.2, 6.4], [
@@ -1121,7 +1144,7 @@ def build(v2_results: Path | None = None) -> Deck:
         ("-", "**관찰된 연관은 개입으로 확인해야 한다.** 관측 개입의 재료 직접 효과(+7%p)는 관찰 연관(+28%p)보다 훨씬 작았고, 경합 칸은 확인되지 않았다. 시드 1개 파일럿의 결론은 다중 시드에서 약해졌다."),
     ]
     if v2_results is not None:
-        learned.append(("-", "**v2.1 재실험(슬라이드 31–32)**: v1의 증강 결론은 결함 있는 환경에 한정된다. DQN의 재료 → 캐리 반응과 최강 봇 대비 우위(−0.40등, 5/5)는 v2.1에서도 유지되지만, 같은 설정의 v2 재학습에서는 봇 대비 우위가 검출되지 않아 경계에 있는 결론이다."))
+        learned.append(("-", "**v2.1 재실험(슬라이드 31–33)**: v1의 증강 결론은 결함 환경에 한정된다. DQN의 재료 → 캐리 반응과 최강 봇 대비 우위(−0.40등, 5/5)는 유지되나 v2 재학습에서는 검출 안 돼 경계다. 학습 정책끼리도 강약 순서는 같았다 → **셀프 플레이 학습은 향후 과제**."))
     text(s, MX, 4.55, CW, 2.35, learned, size=13 if v2_results is not None else 14, color=WHITE,
          space_after=4 if v2_results is not None else 6, margin=0)
     if v2_results is not None:
@@ -1149,7 +1172,8 @@ def build(v2_results: Path | None = None) -> Deck:
         ("-", "**PPO**: 라인 결정을 판 초반 한 번으로 묶기, 라인 헤드에만 큰 엔트로피 계수, 엔트로피 스케줄, 상대 풀"),
         ("-", "관측에 상대 파워·라운드 종류 one-hot을 넣고 재학습"),
         ("-", "랜덤 로비 학습 시드 5개 이상으로 라인 종류 경합 반응(현재 3개 중 2개 시드) 재현 확인"),
-        ("-", "DQN 6–8M 스텝·시드 추가, 학습 정책을 상대로 넣는 자기 대전 평가"),
+        ("-", "DQN 6–8M 스텝·시드 추가, **셀프 플레이 학습**(학습 정책끼리 대결은 평가만 했다, 슬라이드 33)" if v2_results is not None
+         else "DQN 6–8M 스텝·시드 추가, 학습 정책을 상대로 넣는 자기 대전 평가"),
         ("-", "**v2.1 후속(슬라이드 31–32)**: 시드 추가(봇 대비 결론이 재학습마다 경계), 로비 변형 평가, 고밸류봇 규칙 보완, 목돈 점검, 실제 보드 구성 로그" if v2_results is not None
          else "**v2 환경**: 감사 수정 F1–F6 적용 후 본 실험 재학습(슬라이드 31)"),
         ("-", "환경: 레벨을 파워에 일부 반영, 학습된 전투 예측기로 BT 대체"),

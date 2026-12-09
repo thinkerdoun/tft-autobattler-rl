@@ -345,7 +345,7 @@ uv run python scripts/record_game.py --policy bot:fasthv --seed 7 --out <임시�
 - 밸런스: [`results/v21/balance_v21.md`](results/v21/balance_v21.md)(v1 → v2 비교는 [`results/v2/balance_v2.md`](results/v2/balance_v2.md))
 - 수치표: [`results/v21/v1_vs_v21_tables.md`](results/v21/v1_vs_v21_tables.md)
 - 분석 출력: [`results/v21/summary_v21.md`](results/v21/summary_v21.md)·`figures/v21/`
-- 보고서 슬라이드 31–32
+- 보고서 슬라이드 31–32(학습 정책끼리 대결은 33)
 
 이전 v2 학습 결과는 `results/v2/`·`figures/v2/`에 그대로 보존했다.
 
@@ -415,6 +415,16 @@ uv run python scripts/compare_v1_v2.py --v2 results/v21/eval --v2-prefix v21_mai
 
 각각 v2.1 시드 중 기본 로비 평균 등수가 가장 좋은 시드다. v2.1 환경(`TFTRL_ENV_VERSION=3`)으로 평가해야 한다. 이전 v2 모델 `v2_main_*`도 그대로 둔다(`TFTRL_ENV_VERSION=2`). 모델 표는 §8에 있다.
 
+**학습된 에이전트끼리 대결 (v2.1, 재학습 없음).** 봇 대신 학습 정책끼리 8인 로비를 채워 구성마다 500판을 돌렸다(판마다 좌석 무작위, greedy, 시드 777000). 자세한 표와 한계: [`results/v21/agent_vs_agent.md`](results/v21/agent_vs_agent.md), 보고서 슬라이드 33.
+
+```bash
+TFTRL_ENV_VERSION=3 uv run python scripts/agent_league_eval.py --config A --games 500 --seed 777000 --out results/v21/agent_vs_agent_A.csv   # B, C도 같은 방식
+```
+
+- **A (DQN s0–4 + PPO s0–2)**: DQN 5석 4.40 vs PPO 3석 4.66, 판별 짝지은 차이 −0.26 ± 0.15등. 단 가장 강한 정책은 ppo_s2(3.70)이고 순위는 봇 로비 순위와 거의 같다(ρ = 0.97).
+- **B (DQN s2 × 8, 미러)**: 라인 분포는 봇 로비와 비슷하게(라인별 −5.3 ~ +4.3%p) 퍼지고, 같은 라인 경쟁자 1명당 +0.09등(95% CI 0.03–0.15)의 작은 손해가 있다. 정책은 경합을 피하지 않는다.
+- **C (DQN 2 + PPO 2 + 봇 4)**: DQN 2석 3.94는 모든 봇보다 앞서고(적응형 rv2 대비 −0.68 ± 0.26), PPO s0·s1(5.04)은 모든 봇보다 뒤진다. 학습 4석 합계는 봇과 같다(−0.02 ± 0.15). 모든 모델이 고정 봇 상대로만 학습해 학습 정책은 분포 밖 상대다 → 셀프 플레이 학습은 향후 과제.
+
 ### 7.7 그림
 
 ![주요 결과: 기본 로비 평균 등수](figures/fig_main_bars.png)
@@ -462,7 +472,7 @@ TFTRL_ENV_VERSION=3 uv run python scripts/evaluate.py --policy models/v21_main_d
 
 ## 9. 보고서
 
-- [`report/report.pptx`](report/report.pptx): 발표·제출용 슬라이드(16:9, 본문 34장 + 부록 6장, 모두 40장). 슬라이드 29–30은 환경 감사, 31–32는 v2.1 환경 재실험(F1–F6과 PvE 연패 금지가 바꾼 것, v1 대 v2.1 판정)이다. `uv run python scripts/make_report.py --v2-results results/v21/v1_vs_v21.md`로 만든다(`--v2-results` 없이 만들면 슬라이드 31이 향후 과제 F1–F6인 33장 본문)
+- [`report/report.pptx`](report/report.pptx): 발표·제출용 슬라이드(16:9, 본문 35장 + 부록 6장, 모두 41장). 슬라이드 29–30은 환경 감사, 31–32는 v2.1 환경 재실험(F1–F6과 PvE 연패 금지가 바꾼 것, v1 대 v2.1 판정), 33은 학습된 에이전트끼리 대결이다. `uv run python scripts/make_report.py --v2-results results/v21/v1_vs_v21.md`로 만든다(`--v2-results` 없이 만들면 슬라이드 31이 향후 과제 F1–F6인 33장 본문)
 - [`report/report.pdf`](report/report.pdf): PDF 버전
 
 ## 10. 디렉터리 구조
