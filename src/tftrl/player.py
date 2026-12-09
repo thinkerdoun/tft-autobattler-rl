@@ -158,9 +158,10 @@ def _buy(p: PlayerState, pool: UnitPool, uid: int) -> None:
     p.copies[uid] += 1
 
 
-def shop_and_buy(p: PlayerState, pool: UnitPool, shop: list[int]) -> None:
+def shop_and_buy(p: PlayerState, pool: UnitPool, shop: list[int], stage: int | None = None) -> None:
     """모든 플레이어 공통 자동 구매: (1) 목표 사본 미만인 라인 타깃 (2) 보드가 덜 찼으면 가장 비싼 새 기물 (3) 패스.
-    리롤 도우미 증강: 리롤 라인 타깃을 살 때 확률적으로 사본 1개 추가(무료)."""
+    리롤 도우미 증강: 리롤 라인 타깃을 살 때 확률적으로 사본 1개 추가(무료).
+    v2 F5: 스테이지 ≤ PAIR_BUY_MAX_STAGE면 (2) 뒤에 보유 기물 중 2성 미만(사본 1–2장)인 기물의 사본을 산다."""
     shop = list(shop)
     targets = _LINE_TARGET_SETS[p.line]
     tc = TARGET_COPIES[p.line]
@@ -182,10 +183,16 @@ def shop_and_buy(p: PlayerState, pool: UnitPool, shop: list[int]) -> None:
             break
         _buy(p, pool, shop[best])
         shop[best] = -1
+    if config.ENV_VERSION >= 2 and stage is not None and stage <= config.PAIR_BUY_MAX_STAGE:
+        for i, uid in enumerate(shop):
+            if (uid >= 0 and 1 <= p.copies[uid] < 3 and p.gold >= UNITS[uid].cost and pool.remaining[uid] > 0):
+                _buy(p, pool, uid)
+                shop[i] = -1
     trim_bench(p, pool)
 
 
-def roll_until(p: PlayerState, pool: UnitPool, floor: int | None, max_rolls: int = 60) -> int:
+def roll_until(p: PlayerState, pool: UnitPool, floor: int | None, max_rolls: int = 60,
+               stage: int | None = None) -> int:
     """무료 리롤을 먼저 소진한 뒤, 골드 − ROLL_COST ≥ floor인 동안 리롤+자동구매. 라인 완성 시 중단. 리롤 횟수 반환."""
     if floor is None:
         return 0
@@ -193,11 +200,11 @@ def roll_until(p: PlayerState, pool: UnitPool, floor: int | None, max_rolls: int
     while p.free_rerolls > 0 and rolls < max_rolls and line_progress(p, p.line) < 1.0:
         p.free_rerolls -= 1
         rolls += 1
-        shop_and_buy(p, pool, pool.roll_shop(p.level))
+        shop_and_buy(p, pool, pool.roll_shop(p.level), stage)
     while p.gold - config.ROLL_COST >= floor and rolls < max_rolls and line_progress(p, p.line) < 1.0:
         p.gold -= config.ROLL_COST
         rolls += 1
-        shop_and_buy(p, pool, pool.roll_shop(p.level))
+        shop_and_buy(p, pool, pool.roll_shop(p.level), stage)
     return rolls
 
 

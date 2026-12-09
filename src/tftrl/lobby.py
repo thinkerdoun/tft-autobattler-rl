@@ -151,7 +151,7 @@ class Lobby:
                 continue
             for i in self.rng.permutation(len(alive)):
                 p = alive[int(i)]
-                shop_and_buy(p, self.pool, self.pool.roll_shop(p.level))
+                shop_and_buy(p, self.pool, self.pool.roll_shop(p.level), self.stage)
                 while len(p.components) >= 2 and len(p.items) < config.MAX_ITEMS:
                     a = yield from self._decide(p, Phase.CRAFT, {})
                     if a == HOLD_ACTION:
@@ -198,7 +198,7 @@ class Lobby:
         p.loss_mode = ra.loss_mode
         if ra.level_up:
             buy_xp_to_next_level(p)
-        roll_until(p, self.pool, ROLL_FLOORS[ra.roll_mode])
+        roll_until(p, self.pool, ROLL_FLOORS[ra.roll_mode], stage=self.stage)
 
     def run_pvp(self, stage: int) -> None:
         """생존자 랜덤 매칭. 홀수면 남는 1명은 랜덤 생존자의 고스트와 싸운다(고스트 원본 상태 불변)."""

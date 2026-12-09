@@ -126,7 +126,7 @@ def _patched(rec: _Recorder):
         o["add_xp"](p, n)
         rec.emit({"t": "xp", "p": p.pid, "n": n, "lv": p.level, "xp": p.xp})
 
-    def shop_and_buy(p, pool, shop):
+    def shop_and_buy(p, pool, shop, stage=None):
         rec.sync()
         kind, dg = "shop", 0
         if rec.roll is not None and rec.roll["pid"] == p.pid:
@@ -139,7 +139,7 @@ def _patched(rec: _Recorder):
         expected = p.copies.copy()
         rec.call_events = []
         try:
-            o_shop(p, pool, shop)
+            o_shop(p, pool, shop, stage)
             for ev in rec.call_events:
                 if ev["t"] == "buy":
                     expected[ev["u"]] += 1
@@ -161,11 +161,11 @@ def _patched(rec: _Recorder):
         if n:
             rec.emit(_gold_ev("sell", p, p.gold - g0, u=int(uid), n=n))
 
-    def roll_until(p, pool, floor, max_rolls=60):
+    def roll_until(p, pool, floor, max_rolls=60, stage=None):
         rec.sync()
         rec.roll = {"pid": p.pid, "free": p.free_rerolls}
         try:
-            n = o["roll_until"](p, pool, floor, max_rolls)
+            n = o["roll_until"](p, pool, floor, max_rolls, stage)
         finally:
             rec.roll = None
         if n:
@@ -196,7 +196,7 @@ def _patched(rec: _Recorder):
     def resolve_pve(p, sr, k, rng):
         rec.mark_combat()
         pw = board_power(p)
-        mon = config.PVE_POWER[sr] * (1 - cc_reduction(p))
+        mon = (config.PVE_POWER_V2 if config.ENV_VERSION >= 2 else config.PVE_POWER)[sr] * (1 - cc_reduction(p))
         prob = combat_mod.win_prob(pw, mon, k)
         nc = len(p.components)
         won = o["resolve_pve"](p, sr, k, rng)

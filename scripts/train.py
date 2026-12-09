@@ -83,7 +83,8 @@ def main(argv=None) -> None:
     run_info = {"args": vars(args), "algo_config": asdict(cfg), "env_kwargs": env_kwargs,
                 "base_seed": (args.seed + 1) * TRAIN_SEED_STRIDE,
                 "eval": {**eval_kwargs, "games": args.eval_games, "seed": EVAL_SEED, "greedy": True},
-                "obs_dim": OBS_DIM, "n_actions": ACTION_DIM, "started": time.strftime("%Y-%m-%d %H:%M:%S")}
+                "obs_dim": OBS_DIM, "n_actions": ACTION_DIM, "env_version": config.ENV_VERSION,
+                "started": time.strftime("%Y-%m-%d %H:%M:%S")}
     write_json(out / "config.json", run_info)
 
     marks = [math.ceil(args.total_steps * k / N_CHECKPOINTS) for k in range(1, N_CHECKPOINTS + 1)]

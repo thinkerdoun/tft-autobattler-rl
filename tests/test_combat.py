@@ -36,7 +36,7 @@ def test_resolve_pvp_updates_state():
     assert winner.streak >= 1 and loser.streak == -1
 
 
-def test_damage_taken_mult():
+def test_damage_taken_mult(v1):
     from tftrl.augments import AUGMENT_BY_NAME
     from tftrl.player import apply_augment
     hits_plain, hits_aug = [], []

@@ -8,20 +8,29 @@
 - 증강 배율: (1 + 강화류 power_mult) × (레벨 9면 1 + 큰 그림 level9_power_mult).
 - 보조 기물 항: 덱 밖 기물 기본 파워 합 × FILLER_WEIGHT, 상한 FILLER_CAP.
 레벨은 보드 칸 수(어떤 기물이 올라가는지)와 상점 확률에만 영향을 주고, 파워 공식에는 들어가지 않는다.
+
+v2(`config.ENV_VERSION >= 2`):
+- F4: 보드 파워는 라벨(`p.line`)이 아니라 보유 기물로 계산한다. 6개 라인 각각을 "덱"으로 놓고 위 공식을 계산해
+  가장 강한 라인(= 실제로 보드에 올린 기물 구성)을 쓴다(`board_line`). 라인 행동은 구매·리롤 목표만 정한다.
+- F5: 덱 캐리가 보드에 없으면 아이템은 보드의 가장 강한 기물(임시 캐리)에 배정되고, 그 기물의 보조 기물 항
+  기여에 아이템 배율이 곱해진다.
 """
 import numpy as np
 
 from tftrl import config
 from tftrl.items import Item, fit
-from tftrl.player import LINE_TARGETS, PlayerState, aug_sum
+from tftrl.player import LINE_TARGETS, N_LINES, PlayerState, aug_sum
 from tftrl.units import UNITS, Role, Unit, star_of, unit_base_power
 
 FRONT_ROLES = frozenset({Role.PURE_TANK, Role.CC_TANK, Role.AD_BRUISER, Role.AP_BRUISER})
 
 
-def board_units(p: PlayerState) -> list[tuple[Unit, int]]:
-    """보드에 올라가는 (기물, 별): 라인 타깃 우선, 그다음 파워 내림차순, 상위 `p.level`개."""
-    targets = set(LINE_TARGETS[p.line])
+def board_units(p: PlayerState, line: int | None = None) -> list[tuple[Unit, int]]:
+    """보드에 올라가는 (기물, 별): 라인 타깃 우선, 그다음 파워 내림차순, 상위 `p.level`개.
+    `line`을 주지 않으면 v1은 라벨(`p.line`), v2는 보유 기물 기준 최강 라인(`board_line`)."""
+    if line is None:
+        line = board_line(p)
+    targets = set(LINE_TARGETS[line])
     owned = []
     for uid in np.flatnonzero(p.copies):
         u = UNITS[int(uid)]
@@ -71,9 +80,19 @@ def frontline_coef(units: list[tuple[Unit, int]], alloc: list[list[Item]],
     return min(config.FRONTLINE_MAX, config.FRONTLINE_MIN + config.FRONTLINE_PER_POINT * points)
 
 
-def filler_power(units: list[tuple[Unit, int]], deck: frozenset[int]) -> float:
-    """보조 기물 항: 덱 밖 기물 기본 파워 합 × FILLER_WEIGHT, 상한 FILLER_CAP."""
-    total = sum(unit_base_power(u, s) for u, s in units if u.id not in deck)
+def filler_power(units: list[tuple[Unit, int]], deck: frozenset[int], alloc: list[list[Item]] | None = None,
+                 temp_carry: int | None = None) -> float:
+    """보조 기물 항: 덱 밖 기물 기본 파워 합 × FILLER_WEIGHT, 상한 FILLER_CAP.
+    v2 F5: 임시 캐리(`temp_carry`)는 장착 아이템 배율(ITEM_MULT 곱)을 곱해 더한다."""
+    total = 0.0
+    for i, (u, s) in enumerate(units):
+        if u.id in deck:
+            continue
+        power = unit_base_power(u, s)
+        if temp_carry is not None and u.id == temp_carry:
+            for it in alloc[i]:
+                power *= config.ITEM_MULT[fit(it, u.role)]
+        total += power
     return min(config.FILLER_CAP, config.FILLER_WEIGHT * total)
 
 
@@ -81,13 +100,20 @@ def n_emblems(p: PlayerState) -> int:
     return sum("emblem" in a.tags for a, _ in p.augments)
 
 
-def board_power(p: PlayerState) -> float:
-    units = board_units(p)
+def _line_power(p: PlayerState, line: int) -> float:
+    """`line`을 덱으로 놓았을 때의 보드 파워(파워 노이즈·연패 운영 배율 적용 전)."""
+    units = board_units(p, line)
     if not units:
         return 0.0
-    deck = frozenset(LINE_TARGETS[p.line])
-    carry_ids = frozenset(LINE_TARGETS[p.line][:2])
-    alloc = assign_items(units, p.items, carry_ids)
+    deck = frozenset(LINE_TARGETS[line])
+    carry_ids = frozenset(LINE_TARGETS[line][:2])
+    temp_carry = None
+    if config.ENV_VERSION >= 2 and not any(u.id in carry_ids for u, _ in units):
+        # F5: 덱 캐리가 없으면 가장 강한 기물이 아이템을 받는다
+        temp_carry = max(units, key=lambda t: (unit_base_power(t[0], t[1]), t[0].cost, -t[0].id))[0].id
+        alloc = assign_items(units, p.items, frozenset({temp_carry}))
+    else:
+        alloc = assign_items(units, p.items, carry_ids)
     carry = 0.0
     for (u, star), its in zip(units, alloc):
         if u.id in carry_ids:
@@ -101,7 +127,44 @@ def board_power(p: PlayerState) -> float:
     aug_mult = 1 + aug_sum(p, "power_mult")
     if p.level >= config.MAX_LEVEL:
         aug_mult *= 1 + aug_sum(p, "level9_power_mult")
-    total = carry * frontline_coef(units, alloc, carry_ids) * synergy * aug_mult + filler_power(units, deck)
+    return carry * frontline_coef(units, alloc, carry_ids) * synergy * aug_mult + filler_power(units, deck, alloc,
+                                                                                               temp_carry)
+
+
+def _line_powers(p: PlayerState) -> list[float]:
+    """v2: 6개 라인 각각의 `_line_power`. 값은 보유 기물·레벨·아이템·증강으로만 정해지므로(라벨 무관) 그 상태를 키로
+    플레이어 객체에 캐시한다. 덱 기물을 하나도 갖지 않은 라인들은 보드·아이템 배정·파워가 모두 같아 한 번만 계산한다."""
+    key = (p.copies.tobytes(), p.level, tuple(p.items), tuple((a.id, t) for a, t in p.augments))
+    cached = getattr(p, "_line_power_cache", None)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    powers, no_deck = [], None
+    for line in range(N_LINES):
+        if any(p.copies[u] for u in LINE_TARGETS[line]):
+            powers.append(_line_power(p, line))
+        else:
+            if no_deck is None:
+                no_deck = _line_power(p, line)
+            powers.append(no_deck)
+    p._line_power_cache = (key, powers)
+    return powers
+
+
+def board_line(p: PlayerState) -> int:
+    """보드 파워 계산에 쓰는 라인. v1 = 라벨, v2(F4) = 보유 기물로 가장 강한 라인(동률이면 라벨, 그다음 작은 번호)."""
+    if config.ENV_VERSION < 2:
+        return p.line
+    powers = _line_powers(p)
+    return max(range(N_LINES), key=lambda line: (powers[line], line == p.line, -line))
+
+
+def board_power(p: PlayerState) -> float:
+    if config.ENV_VERSION < 2:
+        total = _line_power(p, p.line)
+    else:
+        total = max(_line_powers(p))
+    if total == 0.0:
+        return 0.0
     total *= p.power_noise
     if p.loss_mode:
         total *= config.LOSS_STREAK_BOARD_MULT

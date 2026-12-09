@@ -84,7 +84,7 @@ class _LineBot:
         danger = in_danger(p, stage)
         level_up = p.level < min(self._target(stage, rnd, danger), config.MAX_LEVEL)
         roll = self._base_roll(p, stage, rnd, danger)
-        loss_mode = self.kind == 2 and stage == 2
+        loss_mode = self.kind == 2 and stage == 2 and config.ENV_VERSION < 2  # v2 F6: 고밸류봇 강제 연패 제거
         if danger:
             loss_mode = False
             if roll != ROLL_0:
