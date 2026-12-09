@@ -12,6 +12,8 @@
   # 환경 v2 (TFTRL_ENV_VERSION=2 자동 설정): 학습 4M, 평가는 results/v2/eval에 default 로비 + 경합·증강
   powershell -File scripts/run_experiments.ps1 -Group v2-main -TotalSteps 4000000 -Parallel 5
   powershell -File scripts/run_experiments.ps1 -Group v2-main,v2-bots -Mode eval
+  # 환경 v2.1 (TFTRL_ENV_VERSION=3 자동 설정, 출력 runs/v21_main_*, results/v21/eval)
+  powershell -File scripts/run_experiments.ps1 -Group v21-main -TotalSteps 4000000 -Parallel 5
 
   학습 출력: runs/<group>_<algo>_s<seed>_<tag>/ , 콘솔 로그: runs/exp_logs/<name>.log
   평가 출력: results/eval/<run>.csv (default 로비), results/eval/<run>__<lobby>.csv (변형), results/eval/bot_<name>.csv
@@ -20,7 +22,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)]
-    [string[]]$Group,   # main, reward, lobby-gen, hp-min, hp-extra, bots, v2-main, v2-bots (쉼표로 여러 개)
+    [string[]]$Group,   # main, reward, lobby-gen, hp-min, hp-extra, bots, v2-main, v2-bots, v21-main, v21-bots (쉼표로 여러 개)
     [ValidateSet('train', 'eval')]
     [string]$Mode = 'train',
     [int]$Parallel = 4,
@@ -32,11 +34,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $Group = $Group -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }   # -File은 "a,b"를 문자열 하나로 넘긴다
 foreach ($g in $Group) {
-    if ($g -notin 'main', 'reward', 'lobby-gen', 'hp-min', 'hp-extra', 'ppo-mf', 'bots', 'v2-main', 'v2-bots') { throw "unknown group: $g" }
+    if ($g -notin 'main', 'reward', 'lobby-gen', 'hp-min', 'hp-extra', 'ppo-mf', 'bots', 'v2-main', 'v2-bots', 'v21-main', 'v21-bots') { throw "unknown group: $g" }
 }
 $env:PYTHONIOENCODING = 'utf-8'
 Set-Location (Split-Path $PSScriptRoot -Parent)
-New-Item -ItemType Directory -Force runs/exp_logs, results/eval, results/v2/eval | Out-Null
+New-Item -ItemType Directory -Force runs/exp_logs, results/eval, results/v2/eval, results/v21/eval | Out-Null
 $JobLog = 'runs/exp_logs/jobs.csv'
 if (-not (Test-Path $JobLog)) { 'name,mode,attempt,start,end,exit_code,wall_sec' | Out-File $JobLog -Encoding utf8 }
 
@@ -73,6 +75,10 @@ function Get-Runs($g) {
             foreach ($s in 0..4) { New-Run 'v2_main' 'dqn' $s 'ranker' @('--reward', 'ranker') @() }
             foreach ($s in 0..4) { New-Run 'v2_main' 'ppo' $s 'ranker' @('--reward', 'ranker') @() }
         }
+        'v21-main' {  # 환경 v2.1 (TFTRL_ENV_VERSION=3 = v2 + PvE 연패 운영 마스크): v2-main과 같은 설정
+            foreach ($s in 0..4) { New-Run 'v21_main' 'dqn' $s 'ranker' @('--reward', 'ranker') @() }
+            foreach ($s in 0..4) { New-Run 'v21_main' 'ppo' $s 'ranker' @('--reward', 'ranker') @() }
+        }
     }
 }
 
@@ -88,21 +94,22 @@ foreach ($g in $Group) {
                        @('--total-steps', $TotalSteps, '--n-envs', $NEnvs, '--out', $out)
             }
         }
-    } elseif ($g -in 'v2-main', 'v2-bots') {
-        # 환경 v2: default 로비 1000판 + 경합 + 증강, 출력 results/v2/eval
-        $policies = if ($g -eq 'v2-bots') {
+    } elseif ($g -in 'v2-main', 'v2-bots', 'v21-main', 'v21-bots') {
+        # 환경 v2/v2.1: default 로비 1000판 + 경합 + 증강, 출력 results/v2/eval 또는 results/v21/eval
+        $evalDir = if ($g -like 'v21-*') { 'results/v21/eval' } else { 'results/v2/eval' }
+        $policies = if ($g -like '*-bots') {
             foreach ($b in 'reroll', 'fourcost', 'highvalue', 'fasthv', 'random') { [pscustomobject]@{ Tag = "bot_$b"; Policy = "bot:$b" } }  # adaptive_rv2: intervene.run_adaptive (로비 참조 필요)
         } else {
             foreach ($r in Get-Runs $g) { [pscustomobject]@{ Tag = $r.Name; Policy = "runs/$($r.Name)/model.pt" } }
         }
         foreach ($pp in $policies) {
-            $csv = "results/v2/eval/$($pp.Tag).csv"
+            $csv = "$evalDir/$($pp.Tag).csv"
             $jobs += [pscustomobject]@{
                 Name = "eval_$($pp.Tag)"; Done = $csv; Cleanup = @($csv, ($csv -replace '\.csv$', '_decisions.csv'))
                 Args = @('scripts/evaluate.py', '--policy', $pp.Policy, '--lobby', 'default', '--games', $Games, '--seed', $EvalSeed, '--out', $csv)
             }
             foreach ($kind in 'contention', 'augments') {
-                $kcsv = "results/v2/eval/$($pp.Tag)__$kind.csv"
+                $kcsv = "$evalDir/$($pp.Tag)__$kind.csv"
                 $jobs += [pscustomobject]@{
                     Name = "eval_$($pp.Tag)__$kind"; Done = $kcsv; Cleanup = @($kcsv)
                     Args = @("scripts/eval_$kind.py", '--policy', $pp.Policy, '--lobby', 'default', '--games', $Games, '--seed', $EvalSeed, '--out', $kcsv)
@@ -142,8 +149,8 @@ $running = @()
 function Start-Job1($j) {
     $log = "runs/exp_logs/$($j.Name).log"
     if (Test-Path $log) { Move-Item $log "runs/exp_logs/$($j.Name).try$($j.Attempt - 1).log" -Force -ErrorAction SilentlyContinue }
-    # 환경 버전: v2 작업(runs/v2_main_*, results/v2/…)은 TFTRL_ENV_VERSION=2, 나머지는 1 (config 기본값 1)
-    $ver = if ($j.Done -match '(^|/)(runs/v2_main_|results/v2/)') { '2' } else { '1' }
+    # 환경 버전: v2.1 작업(runs/v21_main_*, results/v21/…)은 3, v2 작업(runs/v2_main_*, results/v2/…)은 2, 나머지는 1 (config 기본값 1)
+    $ver = if ($j.Done -match '(^|/)(runs/v21_main_|results/v21/)') { '3' } elseif ($j.Done -match '(^|/)(runs/v2_main_|results/v2/)') { '2' } else { '1' }
     $cmd = "set `"TFTRL_ENV_VERSION=$ver`" && uv run python " + (($j.Args | ForEach-Object { "$_" }) -join ' ') + " > `"$log`" 2>&1"
     $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', $cmd -WindowStyle Hidden -PassThru
     Write-Host "$(Get-Date -Format 'MM-dd HH:mm:ss') start  $($j.Name) (attempt $($j.Attempt), pid $($p.Id))"

@@ -41,7 +41,7 @@ from tftrl.augments import AUGMENTS  # noqa: E402
 from tftrl.items import RECIPE, Component  # noqa: E402
 from tftrl.stats import holm, mean_ci, one_sample_t, t_pvalue, welch_from_stats  # noqa: E402
 
-GROUPS = ["main", "reward", "lobby-gen", "hp-min", "hp-extra", "ppo-mf", "v2"]  # v2 = 환경 v2 main 조건(v2_main_*)
+GROUPS = ["main", "reward", "lobby-gen", "hp-min", "hp-extra", "ppo-mf", "v2", "v21"]  # v2 = 환경 v2 main 조건(v2_main_*), v21 = 환경 v2.1(v21_main_*)
 HP_FIELDS = {"ppo": ["lr", "ent_coef"], "ppo_mf": ["lr", "ent_coef"], "dqn": ["lr", "eps_decay_frac"]}
 HP_DEFAULT = {"ppo": {"lr": 3e-4, "ent_coef": 0.01}, "ppo_mf": {"lr": 3e-4, "ent_coef": 0.01},
               "dqn": {"lr": 1e-4, "eps_decay_frac": 0.3}}
@@ -246,7 +246,7 @@ class Analyzer:
                    "eps_decay_frac": float(ac["eps_decay_frac"]) if "eps_decay_frac" in ac else np.nan}
             row["hp_default"] = all(np.isclose(row[f], HP_DEFAULT[algo][f]) for f in HP_FIELDS[algo])
             row["is_main"] = row["hp_default"] and row["reward"] == "ranker" and row["lobby"] == "default"
-            if (prefix in ("main", "v2")) != row["is_main"] and prefix != "ppo-mf":  # ppo-mf는 main과 같은 설정의 다른 알고리즘
+            if (prefix in ("main", "v2", "v21")) != row["is_main"] and prefix != "ppo-mf":  # ppo-mf는 main과 같은 설정의 다른 알고리즘
                 self.log(f"{name}: 접두어 '{prefix}'와 config 설정(main 조건={row['is_main']})이 다름 → config 기준으로 분류")
             rows.append(row)
         cols = ["run", "group", "algo", "seed", "reward", "lobby", "total_steps", "lr", "ent_coef",

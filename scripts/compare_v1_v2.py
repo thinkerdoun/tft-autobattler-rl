@@ -3,12 +3,14 @@
     uv run python scripts/compare_v1_v2.py [--v1 results/eval] [--v2 results/v2/eval] [--out results/v2/v1_vs_v2_tables.md]
 
 v1 run = main_<algo>_s<seed>_ranker, v2 run = v2_main_<algo>_s<seed>_ranker(있는 시드만), 봇 = bot_<name>.
+v2.1: `--v2 results/v21/eval --v2-prefix v21_main --v2-name v2.1 --out results/v21/v1_vs_v21_tables.md`.
 각 환경의 봇은 그 환경에서 평가한 것이다(같은 시드 12345–13344, 기본 로비 1000판). 두 환경은 규칙과 상대 봇의 세기가
 다르므로 "v2 − v1 평균 등수"는 실력 차이가 아니라 각 환경 로비 안에서의 상대 위치 차이다. 그래서 주 비교는
 환경 안의 짝지은 비교(같은 판의 에이전트 − 봇)이고, 환경 사이 비교는 시드 단위 Welch로 따로 적는다.
 """
 import argparse
 import math
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -230,30 +232,57 @@ def loss_streak_rows(envs: list[Env]) -> list:
     return rows
 
 
+def round_choice_rows(envs: list[Env]) -> list:
+    """ROUND 결정 단위: PvE(스테이지 1, x-7)·PvP 라운드의 연패 운영 선택률과 라벨 변경률
+    (같은 판의 연속 ROUND 결정 중 라인 = 종류 × 캐리 유형이 바뀐 비율). 시드 단위 CI."""
+    rows = []
+    for algo, label in ALGOS.items():
+        for e in envs:
+            pve, pvp, n_pve, change = [], [], 0, []
+            for r in e.runs(algo):
+                d = e.decisions(r)
+                d = d[d.phase == "ROUND"]
+                is_pve = (d.stage == 1) | (d["round"] == 7)
+                pve.append(d.chosen_loss_mode[is_pve].mean())
+                pvp.append(d.chosen_loss_mode[~is_pve].mean())
+                n_pve += int(d.chosen_loss_mode[is_pve].sum())
+                line = d.chosen_line.astype(str) + d.chosen_dmg.astype(str)
+                same = d.game.eq(d.game.shift())
+                change.append(((line != line.shift()) & same).sum() / same.sum())
+            rows.append([f"{label} {e.name}", ci(pve, True), n_pve, ci(pvp, True), ci(change, True)])
+    return rows
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--v1", default="results/eval")
     ap.add_argument("--v2", default="results/v2/eval")
     ap.add_argument("--out", default="results/v2/v1_vs_v2_tables.md")
+    ap.add_argument("--v2-name", default="v2", help="비교 환경 이름(v2.1이면 v2.1)")
+    ap.add_argument("--v2-prefix", default="v2_main", help="비교 환경 run 접두어(v2.1이면 v21_main)")
     args = ap.parse_args(argv)
-    envs = [Env("v1", Path(args.v1), "main"), Env("v2", Path(args.v2), "v2_main")]
-    L = ["# v1 대 v2 비교표 (자동 생성: `uv run python scripts/compare_v1_v2.py`)\n",
-         "v1 = main 실험(환경 v1, 커밋 bf3715e 계열), v2 = 환경 v2(브랜치 env-v2). 둘 다 4M 스텝, n_envs 8, 랭커식 보상, 기본 로비 "
+    n2 = args.v2_name
+    envs = [Env("v1", Path(args.v1), "main"), Env(n2, Path(args.v2), args.v2_prefix)]
+    what = ("환경 v2(브랜치 env-v2)" if n2 == "v2"
+            else f"환경 {n2}(`TFTRL_ENV_VERSION=3` = v2 + PvE 라운드 연패 운영 금지)")
+    cmd = " ".join(["uv run python scripts/compare_v1_v2.py"] + (argv if argv is not None else sys.argv[1:]))
+    L = [f"# v1 대 {n2} 비교표 (자동 생성: `{cmd}`)\n",
+         f"v1 = main 실험(환경 v1, 커밋 bf3715e 계열), {n2} = {what}. 둘 다 4M 스텝, n_envs 8, 랭커식 보상, 기본 로비 "
          "학습, 평가 = 기본 로비 1000판(seed 12345–13344, greedy). CI = 95% t 구간(에이전트는 시드 단위, 봇은 판 단위). "
          "사용 시드: " + ", ".join(f"{e.name} {ALGOS[a]} {len(e.runs(a))}개" for e in envs for a in ALGOS) + ".\n"]
     rows, tests = placement_rows(envs)
     L.append("## 1. 평균 등수와 순위 분포 (각 환경의 로비 안에서)\n")
     L.append(md(["정책", "시드", "평균 등수", "4등 이내", "1등", "7·8등", "시드별 평균 등수"], rows))
-    L.append("\n환경 사이 차이(v2 − v1, 시드 단위 Welch). 상대 봇이 다르므로 실력 비교가 아니라 로비 안 위치의 차이다.\n")
+    L.append(f"\n환경 사이 차이({n2} − v1, 시드 단위 Welch). 상대 봇이 다르므로 실력 비교가 아니라 로비 안 위치의 차이다.\n")
     L.append(md(["알고리즘", "평균 등수", "4등 이내", "1등", "7·8등"], tests))
     L.append("\n## 2. 같은 판 짝지은 비교: 에이전트 − 봇 (각 환경 안, 음수 = 에이전트가 좋음, 시드 단위 t)\n")
-    L.append(md(["비교", "v1", "v2"], paired_rows(envs)))
+    L.append(md(["비교", "v1", n2], paired_rows(envs)))
     L.append("\n## 3. 레벨 곡선과 골드 (라운드 첫 결정 시점 평균 레벨, 행동 전; 에이전트는 시드 단위 CI)\n")
     L.append(md(["정책"] + [f"{s}-{r}" for s, r in LEVEL_POINTS] + ["스테이지 3–4 평균 골드"], level_rows(envs)))
     L.append("\n## 4. 증강 선택률 (제시됐을 때 고른 비율, 시드 단위 CI)\n")
     arows, atests = augment_rows(envs)
     L.append(md(["증강"] + [f"{ALGOS[a]} {e.name}" for a in ALGOS for e in envs], arows))
-    L.append("\n패배의 미학 선택률 차이(v2 − v1, 시드 단위 Welch):\n")
+    L.append(f"\n패배의 미학 선택률 차이({n2} − v1, 시드 단위 Welch):\n")
     L.append(md(["알고리즘", "차이"], atests))
     L.append("\n## 5. 덱 다양성 (최종 라인 = 종류 × 캐리 유형 6종, run별 1000판; 시드 단위 CI)\n")
     L.append(md(["정책", "최다 라인 비율", "5% 이상 라인 수", "최종 라인 엔트로피 (nats, 최대 1.79)", "run별 최다 라인"],
@@ -262,6 +291,9 @@ def main(argv=None) -> int:
     L.append(md(["정책", "7·8등", "5·6등", "2–4등", "1등", "전체"], length_rows(envs)))
     L.append("\n## 7. 연패 운영(어느 라운드든 loss_mode)을 쓴 판 비율\n")
     L.append(md(["정책", "판 비율"], loss_streak_rows(envs)))
+    L.append("\n## 8. 라운드 결정 단위: PvE·PvP 연패 운영 선택률과 라벨 변경률 (결정 로그, 시드 단위 CI)\n")
+    L.append("PvE = 스테이지 1과 x-7 라운드. 라벨 변경률 = 같은 판의 연속 ROUND 결정 중 라인(종류 × 캐리 유형 6개)이 바뀐 비율.\n")
+    L.append(md(["정책", "PvE 연패 선택률", "PvE 연패 선택 수(전 시드)", "PvP 연패 선택률", "라벨 변경률"], round_choice_rows(envs)))
     text = "\n".join(L) + "\n"
     Path(args.out).write_text(text, encoding="utf-8")
     print(f"wrote {args.out}")
