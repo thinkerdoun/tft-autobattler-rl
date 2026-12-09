@@ -113,7 +113,7 @@ class _FakeDQN:
         return q
 
 
-def test_run_interventions_metrics_on_fake_policy():
+def test_run_interventions_metrics_on_fake_policy(v1):
     obs = _real_obs(20)
     mask = np.stack([action_mask(Phase.ROUND, PlayerState(pid=0), {})] * len(obs))
     states = {"obs": obs, "mask": mask, "game": np.arange(len(obs)) // 5}

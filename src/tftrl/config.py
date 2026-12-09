@@ -1,8 +1,15 @@
 """게임 상수 전부. 경제·레벨·상점 수치는 실제 TFT(Set 19 패치 19.1, 일부 Set 18) 기준 — docs/research/ 참고.
 
-플래그(`SHOP_DILUTION_ENABLED`, `AUG_TIERS_ENABLED`, `FREE_REROLL_AUG_ENABLED`)는 사용하는 쪽에서
+플래그(`SHOP_DILUTION_ENABLED`, `AUG_TIERS_ENABLED`, `FREE_REROLL_AUG_ENABLED`, `ENV_VERSION`)는 사용하는 쪽에서
 `config.X`로 호출 시점에 읽으므로 실행 중에 바꿔도 반영된다.
 """
+import os
+
+# ---------------------------------------------------------------- 환경 버전
+# 1 = v1(보드 파워 v3, 커밋 bf3715e와 같은 동작), 2 = v2(감사 수정 F1–F6, docs/superpowers/specs/2026-12-09-env-v2-design.md).
+# v2 전용 수치는 아래 각 절의 `*_V2` 상수. ENV_VERSION=1이면 v2 상수는 쓰이지 않는다.
+# 환경 변수 TFTRL_ENV_VERSION으로 바꿀 수 있다(하위 프로세스 벡터 환경에도 전달됨).
+ENV_VERSION = int(os.environ.get("TFTRL_ENV_VERSION", "2"))
 
 # ---------------------------------------------------------------- 경제
 START_HP = 100
@@ -73,6 +80,13 @@ LOSS_STREAK_BOARD_MULT = 0.5
 LOSS_RATIO_EXP = 0.5  # Task 6 게임 길이 조정 (1.0 → 0.5)
 MAX_STAGE = 7
 PVE_POWER = {(1, 2): 3, (1, 3): 4, (1, 4): 5, (2, 7): 12, (3, 7): 22, (4, 7): 35, (5, 7): 50, (6, 7): 65}
+# v2 F1: 1-2~1-4 일반 보드 승률 ≥ 90%, x-7 표준 보드 70–85% (G1 밸런스에서 조정)
+# (v2 보드 파워 분포에서 역산: 1-2~1-4 중앙값 보드 2.0/3.0/3.35, x-7은 평균 승률 ≈ 0.78이 되는 값 — results/v2/balance_v2.md)
+PVE_POWER_V2 = {(1, 2): 0.35, (1, 3): 1.0, (1, 4): 1.3, (2, 7): 5.3, (3, 7): 10.7, (4, 7): 19, (5, 7): 38, (6, 7): 55}
+# v2 F3: 패배 추가 피해 = max(1, round(승자 레벨 × (BASE + (1 − BASE) × r ** LOSS_RATIO_EXP))) — 생존 기물 근사항 확대
+LOSS_SURVIVOR_BASE_V2 = 0.3
+# v2 F5: 스테이지 ≤ PAIR_BUY_MAX_STAGE에서 보유 기물(2성 미만) 사본을 상점에서 추가 구매
+PAIR_BUY_MAX_STAGE = 3
 
 # ---------------------------------------------------------------- 보상 (index = 순위 - 1)
 _RANKER = [1.0, 0.7, 0.45, 0.2, -0.35, -0.65, -1.0, -1.4]

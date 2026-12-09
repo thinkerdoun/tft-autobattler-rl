@@ -23,10 +23,16 @@ def _round_half_up(x: float) -> int:
 def loss_damage(stage: int, p_win: float, p_lose: float, winner_level: int) -> int:
     ratio = (p_win - p_lose) / p_win if p_win > 0 else 0.0
     ratio = min(1.0, max(0.0, ratio)) ** config.LOSS_RATIO_EXP
+    if config.ENV_VERSION >= 2:  # F3: 근소한 승리에도 승자 기물 일부는 살아남는다
+        base = config.LOSS_SURVIVOR_BASE_V2
+        ratio = base + (1 - base) * ratio
     return config.STAGE_DAMAGE[stage] + max(1, _round_half_up(winner_level * ratio))
 
 
 def _damage_mult(p: PlayerState) -> float:
+    """받는 피해 배율(패배의 미학). v2(F2): 전투 전 연패 중(streak ≤ −2, 연패 골드와 같은 기준)일 때만 적용."""
+    if config.ENV_VERSION >= 2 and p.streak > -2:
+        return 1.0
     m = 1.0
     for a, _ in p.augments:
         m *= a.damage_taken_mult
@@ -63,7 +69,8 @@ def resolve_pvp(a: PlayerState, b: PlayerState, stage: int, k: float, rng: np.ra
 
 def resolve_pve(p: PlayerState, stage_round: tuple[int, int], k: float, rng: np.random.Generator) -> bool:
     """몬스터전: 승리 시 재료 1개(1-4는 2개), 패배 시 50% 확률로 1개. 피해·연속 변화 없음."""
-    monster = config.PVE_POWER[stage_round] * (1 - cc_reduction(p))
+    table = config.PVE_POWER_V2 if config.ENV_VERSION >= 2 else config.PVE_POWER
+    monster = table[stage_round] * (1 - cc_reduction(p))
     won = rng.random() < win_prob(board_power(p), monster, k)
     if won:
         n = 2 if stage_round == (1, 4) else 1

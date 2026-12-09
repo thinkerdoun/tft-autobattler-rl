@@ -9,6 +9,9 @@
   powershell -File scripts/run_experiments.ps1 -Group main -Mode eval
   # 봇 기준선 5종 평가
   powershell -File scripts/run_experiments.ps1 -Group bots -Mode eval
+  # 환경 v2 (브랜치 env-v2): 학습 3M, 평가는 results/v2/eval에 default 로비 + 경합·증강
+  powershell -File scripts/run_experiments.ps1 -Group v2-main -TotalSteps 3000000 -Parallel 4
+  powershell -File scripts/run_experiments.ps1 -Group v2-main,v2-bots -Mode eval
 
   학습 출력: runs/<group>_<algo>_s<seed>_<tag>/ , 콘솔 로그: runs/exp_logs/<name>.log
   평가 출력: results/eval/<run>.csv (default 로비), results/eval/<run>__<lobby>.csv (변형), results/eval/bot_<name>.csv
@@ -17,7 +20,7 @@
 #>
 param(
     [Parameter(Mandatory = $true)]
-    [string[]]$Group,   # main, reward, lobby-gen, hp-min, hp-extra, bots (쉼표로 여러 개)
+    [string[]]$Group,   # main, reward, lobby-gen, hp-min, hp-extra, bots, v2-main, v2-bots (쉼표로 여러 개)
     [ValidateSet('train', 'eval')]
     [string]$Mode = 'train',
     [int]$Parallel = 4,
@@ -29,11 +32,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $Group = $Group -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }   # -File은 "a,b"를 문자열 하나로 넘긴다
 foreach ($g in $Group) {
-    if ($g -notin 'main', 'reward', 'lobby-gen', 'hp-min', 'hp-extra', 'ppo-mf', 'bots') { throw "unknown group: $g" }
+    if ($g -notin 'main', 'reward', 'lobby-gen', 'hp-min', 'hp-extra', 'ppo-mf', 'bots', 'v2-main', 'v2-bots') { throw "unknown group: $g" }
 }
 $env:PYTHONIOENCODING = 'utf-8'
 Set-Location (Split-Path $PSScriptRoot -Parent)
-New-Item -ItemType Directory -Force runs/exp_logs, results/eval | Out-Null
+New-Item -ItemType Directory -Force runs/exp_logs, results/eval, results/v2/eval | Out-Null
 $JobLog = 'runs/exp_logs/jobs.csv'
 if (-not (Test-Path $JobLog)) { 'name,mode,attempt,start,end,exit_code,wall_sec' | Out-File $JobLog -Encoding utf8 }
 
@@ -66,6 +69,10 @@ function Get-Runs($g) {
         'ppo-mf' {  # 확장 B1: 행동 출력 분리 PPO
             foreach ($s in 0..4) { New-Run $g 'ppo_mf' $s 'ranker' @('--reward', 'ranker') @() }
         }
+        'v2-main' {  # 환경 v2 (config.ENV_VERSION=2): DQN 5시드 + PPO 3시드
+            foreach ($s in 0..4) { New-Run 'v2_main' 'dqn' $s 'ranker' @('--reward', 'ranker') @() }
+            foreach ($s in 0..2) { New-Run 'v2_main' 'ppo' $s 'ranker' @('--reward', 'ranker') @() }
+        }
     }
 }
 
@@ -79,6 +86,27 @@ foreach ($g in $Group) {
                 Name = $r.Name; Done = "$out/model.pt"; Cleanup = @()
                 Args = @('scripts/train.py', '--algo', $r.Algo, '--seed', $r.Seed) + $r.Extra +
                        @('--total-steps', $TotalSteps, '--n-envs', $NEnvs, '--out', $out)
+            }
+        }
+    } elseif ($g -in 'v2-main', 'v2-bots') {
+        # 환경 v2: default 로비 1000판 + 경합 + 증강, 출력 results/v2/eval
+        $policies = if ($g -eq 'v2-bots') {
+            foreach ($b in 'reroll', 'fourcost', 'highvalue', 'fasthv', 'random', 'adaptive_rv2') { [pscustomobject]@{ Tag = "bot_$b"; Policy = "bot:$b" } }
+        } else {
+            foreach ($r in Get-Runs $g) { [pscustomobject]@{ Tag = $r.Name; Policy = "runs/$($r.Name)/model.pt" } }
+        }
+        foreach ($pp in $policies) {
+            $csv = "results/v2/eval/$($pp.Tag).csv"
+            $jobs += [pscustomobject]@{
+                Name = "eval_$($pp.Tag)"; Done = $csv; Cleanup = @($csv, ($csv -replace '\.csv$', '_decisions.csv'))
+                Args = @('scripts/evaluate.py', '--policy', $pp.Policy, '--lobby', 'default', '--games', $Games, '--seed', $EvalSeed, '--out', $csv)
+            }
+            foreach ($kind in 'contention', 'augments') {
+                $kcsv = "results/v2/eval/$($pp.Tag)__$kind.csv"
+                $jobs += [pscustomobject]@{
+                    Name = "eval_$($pp.Tag)__$kind"; Done = $kcsv; Cleanup = @($kcsv)
+                    Args = @("scripts/eval_$kind.py", '--policy', $pp.Policy, '--lobby', 'default', '--games', $Games, '--seed', $EvalSeed, '--out', $kcsv)
+                }
             }
         }
     } elseif ($g -eq 'bots') {

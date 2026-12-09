@@ -95,7 +95,7 @@ def test_level_curve_and_rolls():
     p.level = 9; ra = _round(HighValueBot(), p, 5, 3); assert not ra.level_up and ra.roll_mode == 3
 
 
-def test_highvalue_loss_mode_stage2_only():
+def test_highvalue_loss_mode_stage2_only(v1):
     p = PlayerState(pid=0)
     assert _round(HighValueBot(), p, 2, 2).loss_mode and not _round(HighValueBot(), p, 3, 1).loss_mode
     assert not _round(RerollBot(), p, 2, 2).loss_mode

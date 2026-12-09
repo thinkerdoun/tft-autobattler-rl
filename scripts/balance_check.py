@@ -4,7 +4,8 @@
 게이트 = 라인 봇 4종 평균 등수가 모두 [4.0, 5.0], 최고−최저 ≤ 0.6. 1차 리포트(Task 6)는 커밋 62882e8의 스크립트로 재현.
 
 사용: uv run python scripts/balance_check.py --games 2000 --seed 0 [--win-k 3] [--set NAME=VALUE ...]
-`--set`은 config 상수를 실행 중에만 덮어쓴다(튜닝 탐색용, 예: --set SHOP_DILUTION_ENABLED=False).
+`--set`은 config 상수를 실행 중에만 덮어쓴다(튜닝 탐색용, 예: --set SHOP_DILUTION_ENABLED=False, --set ENV_VERSION=1).
+v2 게이트(G1, env v2 spec)용으로 PvE 승률, 판당 재료 수, 2-1 2성 보유율도 잰다(항목 8–10).
 """
 import argparse
 import ast
@@ -24,8 +25,29 @@ from tftrl.bots import DEFAULT_LOBBY, LINE_BOT_NAMES, make_bots
 from tftrl.combat import resolve_pvp, win_prob
 from tftrl.items import Item
 from tftrl.lobby import AUGMENT_ROUNDS, SCHEDULE, Lobby
+import tftrl.lobby as lobby_mod
+from tftrl.board import board_units
 from tftrl.player import apply_augment
 from tftrl.stats import mean_ci
+
+_CUR = None  # 이 프로세스에서 진행 중인 InstrumentedLobby (PvE 계측용)
+_orig_resolve_pve = lobby_mod.resolve_pve
+
+
+def _resolve_pve_rec(p, sr, k, rng):
+    n0 = len(p.components)
+    won = _orig_resolve_pve(p, sr, k, rng)
+    lob = _CUR
+    if lob is not None and lob.record:
+        got = len(p.components) - n0
+        lob.comp[p.pid]["pve"] += got
+        lob.pve.append((p.pid, sr, bool(won), got))
+        if sr == (4, 7):
+            lob.comp_at_47[p.pid] = sum(lob.comp[p.pid].values())
+    return won
+
+
+lobby_mod.resolve_pve = _resolve_pve_rec
 
 LINE_BOTS = list(LINE_BOT_NAMES)  # reroll, fourcost, highvalue, fasthv
 BOT_LABEL = {"reroll": "리롤봇", "fourcost": "4코봇", "highvalue": "고밸류봇", "fasthv": "빠른고밸류봇", "random": "랜덤봇"}
@@ -61,9 +83,25 @@ class InstrumentedLobby(Lobby):
         self.elim_round: dict[int, tuple[int, int]] = {}
         self.levels: list[tuple[int, int, int, int]] = []  # (pid, stage, round, level)
         self.fights: list[tuple[float, bool]] = []  # (강한 쪽 파워 / 약한 쪽 파워, 강한 쪽 승리)
+        self.pve: list[tuple[int, tuple[int, int], bool, int]] = []  # (pid, 라운드, 승리, 받은 재료 수)
+        self.comp = {pid: {"pve": 0, "carousel": 0, "aug": 0} for pid in range(len(policies))}
+        self.comp_at_47: dict[int, int] = {}  # 4-7 PvE 직후 누적 재료 수(그때 생존자)
+        self.two_star_21: list[tuple[int, bool]] = []  # 2-1 PvP 시점 (pid, 보드에 2성 이상 있음)
         super().__init__(policies, rng, win_k=win_k)
 
+    def _carousel(self, alive):
+        n0 = {p.pid: len(p.components) for p in alive}
+        yield from super()._carousel(alive)
+        for p in alive:
+            self.comp[p.pid]["carousel"] += len(p.components) - n0[p.pid]
+
     def _augment_round(self, alive, tier):
+        n0 = {p.pid: len(p.components) for p in alive}
+        yield from self._augment_round_inner(alive, tier)
+        for p in alive:
+            self.comp[p.pid]["aug"] += len(p.components) - n0[p.pid]
+
+    def _augment_round_inner(self, alive, tier):
         first = (self.stage, self.round) == AUGMENT_ROUNDS[0]
         for p in alive:
             f = self.forced.get(p.pid, {})
@@ -88,6 +126,8 @@ class InstrumentedLobby(Lobby):
         alive = self._alive()
         if self.record:
             self.levels.extend((p.pid, stage, self.round, p.level) for p in alive)
+            if (stage, self.round) == (2, 1):
+                self.two_star_21.extend((p.pid, any(s >= 2 for _, s in board_units(p))) for p in alive)
         order = [alive[int(i)] for i in self.rng.permutation(len(alive))]
         for i in range(0, len(order) - 1, 2):
             self._fight(order[i], order[i + 1], stage, False)
@@ -114,15 +154,18 @@ def run_game(job):
     key, seed, g, names, win_k, forced, no_items, record, overrides = job
     for name, value in overrides.items():
         setattr(config, name, value)
+    global _CUR
     rng = np.random.default_rng([seed, _key_seed(key), g])
     t0 = time.perf_counter()
     lob = InstrumentedLobby(make_bots(names), rng, win_k, forced, no_items, record)
+    _CUR = lob
     placements = lob.run_to_end()
     dt = time.perf_counter() - t0
     end = (lob.stage, lob.round)
     elim = {pid: lob.elim_round.get(pid, end) for pid in range(len(names))}
     return key, {"placements": placements, "elim": elim, "end": end, "levels": lob.levels,
-                 "fights": lob.fights, "time": dt, "names": names}
+                 "fights": lob.fights, "time": dt, "names": names, "pve": lob.pve, "comp": lob.comp,
+                 "comp_at_47": lob.comp_at_47, "two_star_21": lob.two_star_21}
 
 
 def _key_seed(key) -> int:
@@ -202,7 +245,7 @@ def report(args, overrides, grouped, wall, plain_ms):
     m0 = ms[k0]
     L = []
     w = L.append
-    w("# 밸런스 검증 리포트 — 2차, 메타 반영 (spec §6·§10.0, plan Task 11b)\n")
+    w(f"# 밸런스 검증 리포트 — ENV_VERSION={config.ENV_VERSION} (봇 대전, spec §6·§10.0 / env v2 spec G1)\n")
     w(f"- 명령: `uv run python scripts/balance_check.py --games {args.games} --seed {args.seed} --win-k {k0:g}"
       + "".join(f" --set {n}={v!r}" for n, v in overrides.items()) + "`")
     w(f"- 로비: 0번 좌석 = {LINE_BOTS}를 판마다 번갈아 + 기본 로비 {DEFAULT_LOBBY} (봇 파워 노이즈 없음)")
@@ -210,7 +253,8 @@ def report(args, overrides, grouped, wall, plain_ms):
     w("## 현재 수치 설정\n")
     for name in ["COST_POWER", "STAR_MULT", "REROLL_3STAR_BONUS", "FIT_BONUS", "SYNERGY_PER_UNIT", "SYNERGY_CAP",
                  "FRONTLINE_WEIGHTS", "FRONTLINE_BASE", "FRONTLINE_PER_POINT", "CC_PER_STAR", "CC_CAP",
-                 "WIN_K", "LOSS_RATIO_EXP", "PVE_POWER", "SHOP_DILUTION_ENABLED"]:
+                 "WIN_K", "LOSS_RATIO_EXP", "PVE_POWER", "SHOP_DILUTION_ENABLED", "ENV_VERSION", "PVE_POWER_V2",
+                 "LOSS_SURVIVOR_BASE_V2", "PAIR_BUY_MAX_STAGE"]:
         w(f"- `{name}` = `{getattr(config, name, None)!r}`")
     w("")
 
@@ -327,7 +371,44 @@ def report(args, overrides, grouped, wall, plain_ms):
           + " | ".join(fmt_sr(s["med"][p]) for p in (8, 5, 4, 1)) + f" | {s['in_window']:.0%} |")
     w("| 실제 | " + " | " * len(LINE_BOTS) + "5-1 | 5-5 | 6-1 | 6-5 |  |")
     w("")
+    pve_report(w, grouped[("main", k0)], k0)
     return "\n".join(L), gate_ok
+
+
+PVE_ROUNDS = [(1, 2), (1, 3), (1, 4), (2, 7), (3, 7), (4, 7), (5, 7), (6, 7)]
+
+
+def pve_report(w, results, k0):
+    """항목 8–10: PvE 승률(봇별), 판당 재료 수, 2-1 2성 보유율."""
+    win = defaultdict(list)
+    for r in results:
+        for pid, sr, won, _ in r["pve"]:
+            win[(sr, "전체")].append(won)
+            win[(sr, r["names"][pid])].append(won)
+    cols = ["전체"] + LINE_BOTS
+    w(f"## 8. PvE 승률 (k={k0:g}, 그 라운드 생존자 전원; 목표 1-2~1-4 ≥ 90%, x-7 70–85%)\n")
+    w("| 라운드 | " + " | ".join(BOT_LABEL.get(c, c) for c in cols) + " |")
+    w("|---|" + "---|" * len(cols))
+    for sr in PVE_ROUNDS:
+        w(f"| {sr[0]}-{sr[1]} | " + " | ".join(f"{np.mean(win[(sr, c)]):.0%}" if win[(sr, c)] else "—" for c in cols)
+          + " |")
+    w("")
+    src = {k: [] for k in ("pve", "carousel", "aug")}
+    at47 = []
+    for r in results:
+        for pid, d in r["comp"].items():
+            for k in src:
+                src[k].append(d[k])
+        at47.extend(r["comp_at_47"].values())
+    tot = [a + b + c for a, b, c in zip(src["pve"], src["carousel"], src["aug"])]
+    w("## 9. 판당 재료 수 (플레이어-판 평균)\n")
+    w(f"- 출처별: PvE {np.mean(src['pve']):.2f} + 회전초밥 {np.mean(src['carousel']):.2f} + 증강 "
+      f"{np.mean(src['aug']):.2f} = **{np.mean(tot):.2f}개**")
+    w(f"- 4-7 PvE 직후 누적(그때 생존자 {len(at47)}명): **{np.mean(at47):.2f}개** "
+      "(PvE를 항상 이기면 약 10.5개 — 감사 1; v1 기본 로비 7.41개)\n")
+    ts = [b for r in results for _, b in r["two_star_21"]]
+    w("## 10. 2-1 보드에 2성 기물이 있는 비율\n")
+    w(f"- {np.mean(ts):.0%} ({len(ts)} 플레이어; v1 감사 2: 리롤 0.4% / 4코 0% / 고밸류 0%)\n")
 
 
 PLAIN_TIMING_GAMES = 200
