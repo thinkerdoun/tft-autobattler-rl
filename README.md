@@ -2,7 +2,7 @@
 
 강화학습개론 최종 프로젝트 (서강대, 1인). 저장소: https://github.com/thinkerdoun/tft-autobattler-rl
 
-> **상태: 완료.** 본 실험(41개 run, 1000판 평가), 행동 분석, 리플레이 뷰어, 보고서가 모두 끝났다. 외부 검토 반영으로 통계 검정(짝지은 비교·Welch·Holm), 관측 개입 실험, 적응형 봇 기준선, 행동 출력 분리 PPO(확장 run 5개)를 더했다. 이어서 환경 감사에서 찾은 결함 6개를 고친 **환경 v2**에서 DQN·PPO 본 실험(시드 5씩)을 다시 학습해 v1 결론을 점검했다(§7.6). 학습된 모델은 [GitHub Release v1.0](https://github.com/thinkerdoun/tft-autobattler-rl/releases/tag/v1.0)에 있다.
+> **상태: 완료.** 본 실험(41개 run, 1000판 평가), 행동 분석, 리플레이 뷰어, 보고서가 모두 끝났다. 외부 검토 반영으로 통계 검정(짝지은 비교·Welch·Holm), 관측 개입 실험, 적응형 봇 기준선, 행동 출력 분리 PPO(확장 run 5개)를 더했다. 이어서 환경 감사에서 찾은 결함 6개를 고치고 PvE 라운드 연패 모드를 금지한 **환경 v2.1**에서 DQN·PPO 본 실험(시드 5씩)을 다시 학습해 v1 결론을 점검했다(§7.6; 이전 v2 결과는 `results/v2/`에 보존). 학습된 모델은 [GitHub Release v1.0](https://github.com/thinkerdoun/tft-autobattler-rl/releases/tag/v1.0)에 있다.
 
 ## 1. 프로젝트 소개
 
@@ -115,9 +115,10 @@ uv run python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_
 ```sh
 uv run pytest -q                       # 기본: 환경 v1
 TFTRL_ENV_VERSION=2 uv run pytest -q   # 환경 v2 (PowerShell: $env:TFTRL_ENV_VERSION='2'; uv run pytest -q)
+TFTRL_ENV_VERSION=3 uv run pytest -q   # 환경 v2.1 = v2 + PvE 연패 모드 금지
 ```
 
-2026-12-09 확인: 두 모드 모두 `216 passed`(약 60초). 버전에 의존하는 테스트는 픽스처(`tests/conftest.py`)로 버전을 고정하므로 어느 모드에서도 돈다. `tests/test_env_v2.py::test_v1_mode_reproduces_v1_commit`은 v1 모드가 v2 이전 커밋과 같은 판을 내는지(고정 시드 골든 값) 확인한다.
+2026-12-09 확인: 세 모드 모두 `230 passed`(약 60초). 버전에 의존하는 테스트는 픽스처(`tests/conftest.py`)로 버전을 고정하므로 어느 모드에서도 돈다. `tests/test_env_v2.py::test_v1_mode_reproduces_v1_commit`은 v1 모드가 v2 이전 커밋과 같은 판을 내는지(고정 시드 골든 값) 확인한다.
 
 ## 5. 사용법
 
@@ -213,7 +214,7 @@ uv run python scripts/intervene.py --rerun-adaptive  # 적응형 봇 1000판 평
 
 ### 5.7 재현 순서
 
-설치(`uv sync`) → 테스트(`uv run pytest -q`) → 밸런스 검증(`balance_check.py`) → 실험(`run_experiments.ps1`의 학습 → `-Mode eval`, 봇은 `-Group bots -Mode eval`) → 경합·증강 평가(`eval_contention.py`, `eval_augments.py`) → 개입 실험·적응형 봇(`intervene.py`) → 분석(`analyze.py`) → 보고서 생성(`scripts/make_report.py --v2-results results/v2/v1_vs_v2.md`, `report/report.pptx`). 환경 v2 재실험은 §7.6. 학습 결과 체크포인트는 `runs/`에 쓰이며 커밋하지 않는다. 학습된 모델은 Release에서 받을 수 있다(§8).
+설치(`uv sync`) → 테스트(`uv run pytest -q`) → 밸런스 검증(`balance_check.py`) → 실험(`run_experiments.ps1`의 학습 → `-Mode eval`, 봇은 `-Group bots -Mode eval`) → 경합·증강 평가(`eval_contention.py`, `eval_augments.py`) → 개입 실험·적응형 봇(`intervene.py`) → 분석(`analyze.py`) → 보고서 생성(`scripts/make_report.py --v2-results results/v21/v1_vs_v21.md`, `report/report.pptx`). 환경 v2.1 재실험은 §7.6. 학습 결과 체크포인트는 `runs/`에 쓰이며 커밋하지 않는다. 학습된 모델은 Release에서 받을 수 있다(§8).
 
 ## 6. 리플레이 뷰어
 
@@ -288,7 +289,7 @@ uv run python scripts/record_game.py --policy bot:fasthv --seed 7 --out <임시�
 | 고밸류봇 | 5.962 ± 0.133 | 23.3 ± 2.6% | 6.0 ± 1.5% | 52.7 ± 3.1% |
 | 랜덤봇 | 7.707 ± 0.036 | 0.1% | 0.0% | 96.0% |
 
-- **DQN은 가장 강한 봇보다 평균 등수가 좋다(v1 환경; v2에서는 우위가 작아지고 v2 최강 봇 대비 검출되지 않음, §7.6).** 같은 판 짝지은 비교에서 DQN − 빠른고밸류봇 = −0.48 ± 0.24등(p = 0.005)이고 5/5 시드가 판 단위로 0 미만이다. 다만 24개 비교에 Holm 보정을 하면 p = 0.11이다(4코봇·리롤봇·고밸류봇과의 차이는 보정 후에도 유의). DQN은 "꾸준한 순방형"(4등 이내 71.5%), 빠른고밸류봇은 "고점·저점형"(1등 23.5%, 7·8등 24.1%)이라 "봇보다 낫다"는 평균 등수·4등 이내·7·8등 기준으로만 쓴다.
+- **DQN은 가장 강한 봇보다 평균 등수가 좋다(v1 환경; v2.1에서도 최강 봇 대비 5/5 시드로 좋지만 v2 재학습에서는 검출되지 않아 경계, §7.6).** 같은 판 짝지은 비교에서 DQN − 빠른고밸류봇 = −0.48 ± 0.24등(p = 0.005)이고 5/5 시드가 판 단위로 0 미만이다. 다만 24개 비교에 Holm 보정을 하면 p = 0.11이다(4코봇·리롤봇·고밸류봇과의 차이는 보정 후에도 유의). DQN은 "꾸준한 순방형"(4등 이내 71.5%), 빠른고밸류봇은 "고점·저점형"(1등 23.5%, 7·8등 24.1%)이라 "봇보다 낫다"는 평균 등수·4등 이내·7·8등 기준으로만 쓴다.
 - DQN과 PPO의 평균 등수 차이(−0.41 ± 0.62등, Welch p = 0.15)는 이 시드 수로 검출되지 않는다. PPO는 시드 간 편차가 크고(3.28–4.67), 그 성적은 어느 라인에 고정됐는지로 거의 정해진다.
 - 학습 곡선(`figures/fig_learning_curves.png`): DQN은 4M 스텝에서도 좋아지는 중이다(체크포인트 앞 200판 기준 3.46, 본 평가 1000판은 3.551 — 같은 모델의 다른 판 표본). PPO는 2M 이후 거의 평탄하다.
 
@@ -316,12 +317,12 @@ uv run python scripts/record_game.py --policy bot:fasthv --seed 7 --out <임시�
 ### 7.4 추가 분석 (외부 검토 반영)
 
 - **관측 개입 실험**: 관측 한 칸만 바꾸면 DQN은 리롤 도우미(+8.6%p)·재료(+7.2%p) 칸에 기대 방향으로 반응하고(5/5 시드), 경합 칸 반응은 무관한 대조 칸과 구별되지 않는다. PPO의 greedy 선택은 거의 바뀌지 않는다(환경 수준 반사실이 아닌 관측 민감도 실험).
-- **적응형 봇 기준선**: 매 결정 라인을 다시 고르는 손으로 짠 규칙 봇(4.198등)도 DQN에 같은 판 5/5 시드로 진다(+0.647 ± 0.240등, v1 환경; v2에서는 검출되지 않음, §7.6). 고정 라인 봇만 이겨서 생기는 순환성 우려를 줄인다.
+- **적응형 봇 기준선**: 매 결정 라인을 다시 고르는 손으로 짠 규칙 봇(4.198등)도 DQN에 같은 판 5/5 시드로 진다(+0.647 ± 0.240등, v1 환경; v2.1에서도 5/5 시드, v2 재학습에서는 검출되지 않음, §7.6). 고정 라인 봇만 이겨서 생기는 순환성 우려를 줄인다.
 - **확장 B1, 행동 출력 분리 PPO**: 96개 조합을 하나의 softmax로 뽑지 않고 헤드로 나눠도 5개 시드 모두 한 라인(모두 리롤)에 붕괴했다(확률적 라인 엔트로피 0.11 ± 0.07 nats). "단일 softmax 구조"는 붕괴의 주원인이 아니다.
 
 ### 7.5 한계와 환경 감사
 
-결과를 낸 뒤 v1 환경을 TFT 숙련자 관점에서 감사했다(봇 시뮬레이션, 결정 로그 집계, 반사실 실험; 학습 없음). 아래는 모두 **v1 규칙의 성질이라 모든 run과 봇에 똑같이 적용됐다.** 같은 v1 게임 안의 순위 비교는 공정하지만, 순위 차이가 실제 TFT 운영 실력 차이를 뜻하지는 않는다. 전열 계수도 중반 이후 포화되어 아이템 결론은 AD/AP 축으로만 읽는다. 자세한 수치는 [`results/summary.md`](results/summary.md) §13, 보고서 슬라이드 29–30에 있다. 이 결함을 고친 v2 재실험은 §7.6이다.
+결과를 낸 뒤 v1 환경을 TFT 숙련자 관점에서 감사했다(봇 시뮬레이션, 결정 로그 집계, 반사실 실험; 학습 없음). 아래는 모두 **v1 규칙의 성질이라 모든 run과 봇에 똑같이 적용됐다.** 같은 v1 게임 안의 순위 비교는 공정하지만, 순위 차이가 실제 TFT 운영 실력 차이를 뜻하지는 않는다. 전열 계수도 중반 이후 포화되어 아이템 결론은 AD/AP 축으로만 읽는다. 자세한 수치는 [`results/summary.md`](results/summary.md) §13, 보고서 슬라이드 29–30에 있다. 이 결함을 고친 v2.1 재실험은 §7.6이다.
 
 | 문제 | 크기 | 영향 |
 |---|---|---|
@@ -336,13 +337,21 @@ uv run python scripts/record_game.py --policy bot:fasthv --seed 7 --out <임시�
 
 그 밖의 한계(시드 수와 검정력, 봇 기준 튜닝의 순환성, 관측 부족, 관찰 연구의 인과 범위, PPO 붕괴)는 `results/summary.md` §7에 있다.
 
-### 7.6 v2 환경: 감사 결함을 고치고 다시 학습
+### 7.6 v2.1 환경: 감사 결함을 고치고 PvE 연패를 막아 다시 학습
 
-감사 결과로 정한 수정 F1–F6(`docs/superpowers/specs/2026-12-09-env-v2-design.md`)을 적용한 환경 v2에서 본 실험(DQN·PPO 각 시드 0–4, 4M 스텝, n_envs 8, 랭커식 보상, 기본 로비 학습)을 처음부터 다시 학습하고, 기본 로비 1000판(seed 12345–13344, greedy)으로 평가했다. 봇 기준선도 v2에서 다시 평가했다. 전체 판정: [`results/v2/v1_vs_v2.md`](results/v2/v1_vs_v2.md), 밸런스: [`results/v2/balance_v2.md`](results/v2/balance_v2.md), 수치표: [`results/v2/v1_vs_v2_tables.md`](results/v2/v1_vs_v2_tables.md), 분석 출력: [`results/v2/summary_v2.md`](results/v2/summary_v2.md)·`figures/v2/`. 보고서 슬라이드 31–32.
+감사 결과로 정한 수정 F1–F6(`docs/superpowers/specs/2026-12-09-env-v2-design.md`)을 적용한 환경이 v2이고, **v2.1 = v2 + PvE 연패 모드 금지**다. v2 검증에서 DQN이 몬스터(PvE) 라운드에서도 연패 모드(보드 ×0.5)를 고르는 것을 발견했다(연패 선택의 63–83%). 이득은 없었지만(막아도 −0.003 ± 0.041등) 실제 게임에서는 말이 안 되는 선택이라 행동 마스크로 없앴다. PvE 라운드(1-2~1-4, x-7)의 라운드 결정에서 연패 모드 행동만 막고, 레벨업·리롤·라인 선택은 그대로 둔다. 봇도 같은 마스크를 따른다. v2.1에서 본 실험(DQN·PPO 각 시드 0–4, 4M 스텝, n_envs 8, 랭커식 보상, 기본 로비 학습)을 처음부터 다시 학습하고, 기본 로비 1000판(seed 12345–13344, greedy)으로 평가했다. 봇 기준선도 v2.1에서 다시 평가했다.
 
-**무엇을 고쳤나** (봇만 있는 로비 2000판, seed 0, v1 → v2)
+- 전체 판정: [`results/v21/v1_vs_v21.md`](results/v21/v1_vs_v21.md)
+- 밸런스: [`results/v21/balance_v21.md`](results/v21/balance_v21.md)(v1 → v2 비교는 [`results/v2/balance_v2.md`](results/v2/balance_v2.md))
+- 수치표: [`results/v21/v1_vs_v21_tables.md`](results/v21/v1_vs_v21_tables.md)
+- 분석 출력: [`results/v21/summary_v21.md`](results/v21/summary_v21.md)·`figures/v21/`
+- 보고서 슬라이드 31–32
 
-| 수정 | 내용 | v1 → v2 |
+이전 v2 학습 결과는 `results/v2/`·`figures/v2/`에 그대로 보존했다.
+
+**무엇을 고쳤나** (봇만 있는 로비 2000판, seed 0, v1 → v2. v2.1의 봇 대전은 v2와 같다.)
+
+| 수정 | 내용 | v1 → v2 / v2.1 |
 |---|---|---|
 | F1 PvE 몬스터 약화 | 스테이지 1·x-7 몬스터 파워 재조정 | PvE 승률 1-2·1-3·1-4 17·29·21% → 93·94·94%, x-7 16–68% → 80–82%. 4-7까지 재료 7.47 → 10.12개 |
 | F2 패배의 미학 | 피해 감소를 연패 중(streak ≤ −2)에만 | 2-1 강제 시 3.57등(15종 중 1위) → 4.24등(6위) |
@@ -350,41 +359,61 @@ uv run python scripts/record_game.py --policy bot:fasthv --seed 7 --out <임시�
 | F4 보유 기물 기준 파워 | 6개 라인 중 보유 기물로 가장 강한 라인으로 계산, 라벨은 구매·리롤 목표만 | 라벨을 한 라운드 바꿔도 보드가 무너지지 않는다 |
 | F5 초반 2성·아이템 | 스테이지 ≤ 3에서 보유 기물 사본 구매, 덱 캐리가 없으면 가장 강한 기물에 아이템 | 2-1 보드에 2성이 있는 비율 0 → 29% |
 | F6 고밸류봇 | 스테이지 2 강제 연패 제거 | 6.08 → 5.61등 |
+| v2.1 PvE 연패 금지 | PvE 라운드에서 연패 모드 행동 마스크 | 에이전트의 PvE 연패 선택 DQN 13.9%(v2) → **0%**(5시드 4,646회 → 0회). 봇 대전(500판 확인)과 봇 기준선 등수는 v2와 판별로 같다 |
 
-G1 밸런스 기준은 고밸류봇(5.61 ± 0.09, 기준 [4.0, 5.0])만 미달이다. 원인은 봇 규칙(5-2 L9 전에는 리롤 안 함)으로 보이고 F1–F6 밖이라 면제하고 진행했다. 경제 증강 사이 강제 등수 차는 0.88 → 1.21로 커졌고, 목돈(강제 3.72등)이 새 강자 후보다.
+G1 밸런스 기준은 고밸류봇(5.61 ± 0.09, 기준 [4.0, 5.0])만 미달이다. 원인은 봇 규칙(5-2 L9 전에는 리롤 안 함)으로 보이고, F1–F6 밖이라 면제하고 진행했다. 경제 증강 사이 강제 등수 차는 0.88 → 1.21로 커졌고, 목돈(강제 3.72등)이 새 강자 후보다.
 
-**실행 방법.** 환경 버전은 `config.ENV_VERSION`이고 환경 변수 `TFTRL_ENV_VERSION`으로 정한다. 기본값은 **1**(보고서 본문 v1 결과 재현)이다. v2는 다음처럼 켠다(하위 프로세스 벡터 환경에도 전달된다).
+**실행 방법.** 환경 버전은 `config.ENV_VERSION`이고 환경 변수 `TFTRL_ENV_VERSION`으로 정한다. 기본값은 **1**(보고서 본문 v1 결과 재현)이다. v2는 2, v2.1은 **3**이다. 하위 프로세스 벡터 환경에도 전달된다.
 
 ```sh
 # bash
-TFTRL_ENV_VERSION=2 uv run python scripts/train.py --algo dqn --seed 0 --reward ranker --total-steps 4000000 --n-envs 8 --out runs/v2_main_dqn_s0_ranker
-TFTRL_ENV_VERSION=2 uv run python scripts/evaluate.py --policy models/v2_main_dqn_seed2.pt --games 1000 --seed 12345 --out <임시경로>/v2_dqn.csv
-TFTRL_ENV_VERSION=2 uv run python scripts/balance_check.py --games 2000 --seed 0 --out <임시경로>/balance_v2.md
-# PowerShell: $env:TFTRL_ENV_VERSION='2' 를 먼저 실행
-# 일괄 실행(v2 작업에는 TFTRL_ENV_VERSION=2가 자동 설정됨)
-powershell -File scripts/run_experiments.ps1 -Group v2-main -TotalSteps 4000000 -Parallel 5
-powershell -File scripts/run_experiments.ps1 -Group v2-main,v2-bots -Mode eval
-# v1 대 v2 비교표
-uv run python scripts/compare_v1_v2.py
+TFTRL_ENV_VERSION=3 uv run python scripts/train.py --algo dqn --seed 0 --reward ranker --total-steps 4000000 --n-envs 8 --out runs/v21_main_dqn_s0_ranker
+TFTRL_ENV_VERSION=3 uv run python scripts/evaluate.py --policy models/v21_main_dqn_seed2.pt --games 1000 --seed 12345 --out <임시경로>/v21_dqn.csv
+TFTRL_ENV_VERSION=3 uv run python scripts/balance_check.py --games 500 --seed 0 --out <임시경로>/balance_v21.md
+# PowerShell: $env:TFTRL_ENV_VERSION='3' 를 먼저 실행
+# 일괄 실행(v21 작업에는 TFTRL_ENV_VERSION=3이 자동 설정됨; v2 작업은 2)
+powershell -File scripts/run_experiments.ps1 -Group v21-main -TotalSteps 4000000 -Parallel 5
+powershell -File scripts/run_experiments.ps1 -Group v21-main,v21-bots -Mode eval
+# 적응형 봇 기준선은 intervene.run_adaptive('adaptive_rv2', 1000, 12345, Path('results/v21/eval'))를 TFTRL_ENV_VERSION=3으로 실행
+# v1 대 v2.1 비교표 (v2는 인자 없이)
+uv run python scripts/compare_v1_v2.py --v2 results/v21/eval --v2-prefix v21_main --v2-name v2.1 --out results/v21/v1_vs_v21_tables.md
 ```
 
 **결과 요약** (시드 5, 각 환경의 기본 로비 안. "짝지은" = 같은 판 에이전트 − 봇 등수, 시드 단위 t, 음수 = 에이전트가 좋음; p는 다중 비교 보정 전)
 
-| 지표 | v1 | v2 |
+| 지표 | v1 | v2.1 |
 |---|---|---|
-| 평균 등수 DQN / PPO | 3.55 ± 0.24 / 3.96 ± 0.63 | 4.04 ± 0.31 / 4.08 ± 0.44 |
-| DQN − 빠른고밸류봇 | −0.48 ± 0.24, p = 0.005 (5/5) | −0.32 ± 0.31, p = 0.045 (3/5) |
-| DQN − 적응형 봇 rv2 | −0.65 ± 0.24, p = 0.002 (5/5) | −0.27 ± 0.31, p = 0.071, 검출되지 않음 |
-| PPO − 빠른고밸류봇 / 적응형 봇 rv2 | −0.07 / −0.24, 검출되지 않음 | −0.28 / −0.23, 검출되지 않음 |
-| 패배의 미학 선택률 DQN / PPO | 95.8 / 93.9% | 37.8 / 33.5% (p < 0.001) |
-| 재료 → 캐리 (DQN, 2-1~2-3) | +28.2 ± 8.2%p (5/5) | +41.9 ± 23.8%p (5/5) |
-| 리롤 도우미 이중차분 (DQN) | +9.7 ± 6.1%p (시드 4개) | +22.9 ± 13.9%p (시드 3개) |
+| 평균 등수 DQN / PPO | 3.55 ± 0.24 / 3.96 ± 0.63 | 3.91 ± 0.19 / 4.10 ± 0.30 |
+| DQN − 빠른고밸류봇 | −0.48 ± 0.24, p = 0.005 (5/5) | −0.45 ± 0.19, p = 0.003 (5/5) |
+| DQN − 적응형 봇 rv2 (v2.1 최강 봇, 4.31) | −0.65 ± 0.24, p = 0.002 (5/5) | −0.40 ± 0.19, p = 0.004 (5/5) |
+| PPO − 빠른고밸류봇 / 적응형 봇 rv2 | −0.07 / −0.24, 검출되지 않음 | −0.26 / −0.21, 검출되지 않음 |
+| 패배의 미학 선택률 DQN / PPO | 95.8 / 93.9% | 34.3 / 21.5% (p < 0.001) |
+| 재료 → 캐리 (DQN, 2-1~2-3) | +28.2 ± 8.2%p (5/5) | +38.6 ± 27.7%p (5/5) |
+| 리롤 도우미 이중차분 (DQN) | +9.7 ± 6.1%p (시드 4개) | +18.9 ± 27.1%p (시드 4개, p = 0.11, 검출되지 않음) |
+| PvE 라운드 연패 선택 (DQN) | 13.0% | 0% |
 
-- **유지되는 결론**: DQN은 빠른고밸류봇보다 평균 등수가 좋다(단 −0.48 → −0.32등으로 약해졌고 보정 전 유의, 다중 비교 보정 기준으로는 경계 밖). DQN은 무작위 재료에 맞춰 캐리 유형을 고른다(5/5 시드). DQN의 리롤 도우미 → 리롤 라인 반응은 재현된다(시드 3개). PPO는 상위 봇과 구별되지 않는다. 낮은 레벨 곡선은 레벨이 파워에 없는 설계의 결과로 v2에서도 같다.
-- **바뀌는 결론**: v1의 패배의 미학 90% 이상 선택은 피해 감소가 모든 패배에 적용되던 결함과 일치한다(v2 34–38%; F1–F6을 함께 바꿔 원인을 F2 하나로 분리하지는 않았다). v2에서 평균 등수가 가장 좋은 봇은 적응형 봇 rv2(4.31)이고 DQN의 이 봇 대비 우위는 검출되지 않으므로 "DQN이 가장 강한 봇보다 낫다"는 v2에서 성립하지 않는다. 초반 재료가 약 2배가 되고 게임이 약 3라운드 짧아져 PvE·재료·게임 길이 한계는 완화됐다.
-- **주의**: 두 환경은 규칙과 봇의 세기가 달라 환경 사이 평균 등수 차(DQN +0.49, p = 0.009)는 실력 차가 아니라 로비 안 위치 차다. 리롤 도우미 이중차분은 사후 규칙(획득 판 ≥ 20)으로 v2 DQN 시드 3개만 남았다(PPO는 1개라 판정 보류). PPO의 라인 엔트로피·최다 라인 비율(v1 100% → v2 52.3%)은 F4 때문에 라벨이 보드를 정하지 않아 v1과 직접 비교할 수 없다(종류 수준으로는 여전히 4코에 쏠림). v2는 기본 로비만 평가했다.
+- **유지되는 결론**:
+  - DQN은 가장 강한 봇들(빠른고밸류봇, 적응형 봇 rv2)보다 평균 등수가 좋다(둘 다 5/5 시드).
+  - DQN은 무작위 재료에 맞춰 캐리 유형을 고른다(5/5 시드).
+  - PPO는 상위 봇과 구별되지 않는다.
+  - 낮은 레벨 곡선은 레벨이 파워에 없는 설계의 결과다.
+- **바뀌거나 약해진 결론**:
+  - v1의 패배의 미학 90% 이상 선택은 피해 감소가 모든 패배에 적용되던 결함과 일치한다(v2.1 22–34%). F1–F6을 함께 바꿨으므로 원인을 F2 하나로 분리하지는 않았다.
+  - DQN의 리롤 도우미 → 리롤 라인 반응은 시드 2/4에서만 뚜렷하다. 시드 평균으로는 검출되지 않는다.
+  - 초반 재료가 약 1.8배가 되고 게임이 약 3라운드 짧아져, PvE·재료·게임 길이 한계는 완화됐다.
+- **라벨 변경은 허점이 아니다**: F4 이후 라인 라벨은 구매·리롤 목표만 정한다. 그래서 바꾸는 비용이 거의 없고, DQN은 연속 결정의 58.9%에서 라벨을 바꾼다(v1 26.0%). v2 정책 감사에서 라벨을 고정하면 DQN +1.0등·PPO +1.2등 나빠졌고, 매 라운드 무작위로 바꾸면 DQN +1.35등 나빠졌다. 그래서 라벨 변경은 공짜 이득이 아니다.
+- **v2 대비**: 같은 설정의 v2 재학습에서는 DQN − 적응형 봇 rv2가 −0.27(p = 0.071, 3/5)이라 검출되지 않았다. v2.1과 v2의 평균 등수 차이(DQN −0.13 ± 0.31, p = 0.36)도 검출되지 않는다. 마스크 효과로 볼 근거는 없다. "DQN이 가장 강한 봇보다 낫다"는 재학습마다 유의성이 바뀌는 경계에 있는 결론이다.
+- **주의**:
+  - 환경 사이 평균 등수 차(DQN +0.36, p = 0.013)는 실력 차가 아니라 로비 안 위치 차다.
+  - 리롤 도우미 이중차분은 사후 규칙(획득 판 ≥ 20)으로 시드를 거른 값이다.
+  - PPO 라인 쏠림 지표(최다 라인 v1 100% → v2.1 60.2%)는 F4 때문에 v1과 직접 비교할 수 없다.
+  - v2.1은 기본 로비만 평가했다.
 
-**모델.** `models/v2_main_dqn_seed2.pt`(v2 기본 로비 3.776등), `models/v2_main_ppo_seed1.pt`(3.541등). 각각 v2 시드 중 기본 로비 평균 등수가 가장 좋은 시드다. v2 환경으로 평가해야 한다(위 실행 방법). 표는 §8.
+**모델.**
+- `models/v21_main_dqn_seed2.pt`(v2.1 기본 로비 3.682등)
+- `models/v21_main_ppo_seed2.pt`(3.681등)
+
+각각 v2.1 시드 중 기본 로비 평균 등수가 가장 좋은 시드다. v2.1 환경(`TFTRL_ENV_VERSION=3`)으로 평가해야 한다. 이전 v2 모델 `v2_main_*`도 그대로 둔다(`TFTRL_ENV_VERSION=2`). 모델 표는 §8에 있다.
 
 ### 7.7 그림
 
@@ -398,7 +427,7 @@ uv run python scripts/compare_v1_v2.py
 
 ## 8. 학습된 모델
 
-학습된 모델 15개는 [GitHub Release v1.0](https://github.com/thinkerdoun/tft-autobattler-rl/releases/tag/v1.0)에서 받는다. 저장소 `models/`에도 같은 파일이 있다. 각 파일은 그룹·설정·시드별로 기본 로비 평균 등수가 가장 좋은 run을 골라 복사한 것이다(`main_dqn_ranker_seed3.pt`만 리플레이 샘플용으로 추가했다). `ppo-mf_ranker_seed4.pt`는 외부 검토 뒤 추가한 확장 B1(행동 출력 분리 PPO)의 최고 시드다. `v2_main_*` 2개는 환경 v2 재실험(§7.6)의 최고 시드이고, 평균 등수는 v2 환경의 기본 로비 기준이라 다른 행과 직접 비교하지 않는다(`TFTRL_ENV_VERSION=2`로 평가).
+학습된 모델 17개는 [GitHub Release v1.0](https://github.com/thinkerdoun/tft-autobattler-rl/releases/tag/v1.0)에서 받는다. 저장소 `models/`에도 같은 파일이 있다. 각 파일은 그룹·설정·시드별로 기본 로비 평균 등수가 가장 좋은 run을 골라 복사한 것이다(`main_dqn_ranker_seed3.pt`만 리플레이 샘플용으로 추가했다). `ppo-mf_ranker_seed4.pt`는 외부 검토 뒤 추가한 확장 B1(행동 출력 분리 PPO)의 최고 시드다. `v21_main_*` 2개는 환경 v2.1 재실험(§7.6)의 최고 시드이고 `TFTRL_ENV_VERSION=3`으로 평가한다. `v2_main_*` 2개는 이전 v2 재실험의 최고 시드이고 `TFTRL_ENV_VERSION=2`로 평가한다. 두 환경의 평균 등수는 각 환경의 기본 로비 기준이라 다른 행과 직접 비교하지 않는다.
 
 | 파일 | 그룹 · 알고리즘 · 설정 · 시드 | 기본 로비 평균 등수 |
 |---|---|---:|
@@ -417,6 +446,8 @@ uv run python scripts/compare_v1_v2.py
 | `ppo-mf_ranker_seed4.pt` | ppo-mf · PPO-MF(행동 출력 분리) · ranker · s4 | 3.566 |
 | `v2_main_dqn_seed2.pt` | v2-main · DQN · ranker · s2 (환경 v2) | 3.776 (v2) |
 | `v2_main_ppo_seed1.pt` | v2-main · PPO · ranker · s1 (환경 v2) | 3.541 (v2) |
+| `v21_main_dqn_seed2.pt` | v21-main · DQN · ranker · s2 (환경 v2.1) | 3.682 (v2.1) |
+| `v21_main_ppo_seed2.pt` | v21-main · PPO · ranker · s2 (환경 v2.1) | 3.681 (v2.1) |
 
 모델로 평가하고 리플레이를 기록하는 예:
 
@@ -424,13 +455,14 @@ uv run python scripts/compare_v1_v2.py
 uv run python scripts/evaluate.py --policy models/main_dqn_ranker_seed1.pt --lobby default --games 1000 --seed 12345 --out <임시경로>/my_run.csv
 uv run python scripts/record_game.py --policy models/main_dqn_ranker_seed3.pt --seed 20008 --out <임시경로>/my_replay.js --no-index
 TFTRL_ENV_VERSION=2 uv run python scripts/evaluate.py --policy models/v2_main_dqn_seed2.pt --lobby default --games 1000 --seed 12345 --out <임시경로>/my_v2_run.csv
+TFTRL_ENV_VERSION=3 uv run python scripts/evaluate.py --policy models/v21_main_dqn_seed2.pt --lobby default --games 1000 --seed 12345 --out <임시경로>/my_v21_run.csv
 ```
 
-2026-12-09 재현 확인: 기본(v1) 모드의 `main_dqn_ranker_seed1.pt` 20판과 v2 모드의 `v2_main_dqn_seed2.pt` 20판이 커밋된 `results/eval/main_dqn_s1_ranker.csv`, `results/v2/eval/v2_main_dqn_s2_ranker.csv`의 처음 20판과 등수가 모두 같다.
+2026-12-09 재현 확인: 기본(v1) 모드의 `main_dqn_ranker_seed1.pt` 20판과 v2 모드의 `v2_main_dqn_seed2.pt` 20판이 커밋된 `results/eval/main_dqn_s1_ranker.csv`, `results/v2/eval/v2_main_dqn_s2_ranker.csv`의 처음 20판과 등수가 모두 같다. v2.1 모드의 `v21_main_dqn_seed2.pt`·`v21_main_ppo_seed2.pt` 20판도 `results/v21/eval/v21_main_{dqn,ppo}_s2_ranker.csv`의 처음 20판과 같다.
 
 ## 9. 보고서
 
-- [`report/report.pptx`](report/report.pptx): 발표·제출용 슬라이드(16:9, 본문 34장 + 부록 6장, 모두 40장). 슬라이드 29–30은 환경 감사, 31–32는 v2 환경 재실험(F1–F6이 바꾼 것, v1 대 v2 판정)이다. `uv run python scripts/make_report.py --v2-results results/v2/v1_vs_v2.md`로 만든다(`--v2-results` 없이 만들면 슬라이드 31이 향후 과제 F1–F6인 33장 본문)
+- [`report/report.pptx`](report/report.pptx): 발표·제출용 슬라이드(16:9, 본문 34장 + 부록 6장, 모두 40장). 슬라이드 29–30은 환경 감사, 31–32는 v2.1 환경 재실험(F1–F6과 PvE 연패 금지가 바꾼 것, v1 대 v2.1 판정)이다. `uv run python scripts/make_report.py --v2-results results/v21/v1_vs_v21.md`로 만든다(`--v2-results` 없이 만들면 슬라이드 31이 향후 과제 F1–F6인 33장 본문)
 - [`report/report.pdf`](report/report.pdf): PDF 버전
 
 ## 10. 디렉터리 구조
@@ -438,7 +470,7 @@ TFTRL_ENV_VERSION=2 uv run python scripts/evaluate.py --policy models/v2_main_dq
 ```
 pyproject.toml, uv.lock, .python-version
 src/tftrl/
-  config.py         # 모든 상수: 경제, 레벨표, 상점 확률, 풀 크기, 전투, 보상표, ENV_VERSION(기본 1, TFTRL_ENV_VERSION=2로 v2)
+  config.py         # 모든 상수: 경제, 레벨표, 상점 확률, 풀 크기, 전투, 보상표, ENV_VERSION(기본 1, TFTRL_ENV_VERSION=2로 v2, 3으로 v2.1)
   units.py          # 기물 30종, 역할 6종
   items.py          # 재료 3종, 완성템 6종, 조합
   augments.py       # 증강 15종, 등급
@@ -467,11 +499,11 @@ scripts/
   analyze.py        # 분석: 그림·표·results/summary.md
   record_game.py    # 리플레이 기록 (viewer/replays/*.js)
   make_report.py    # 보고서 pptx 생성
-  compare_v1_v2.py  # 환경 v1 대 v2 비교표 (results/v2/v1_vs_v2_tables.md)
+  compare_v1_v2.py  # 환경 v1 대 v2 / v2.1 비교표 (results/v2/v1_vs_v2_tables.md, results/v21/v1_vs_v21_tables.md)
 tests/              # 모듈별 test_*.py, test_env_v2.py(v2 동작 + v1 골든 재현), conftest.py(버전 픽스처)
-results/            # balance_report.md, benchmark.md, pilot*.md, summary.md, experiments.md, intervention.md, b1_ppo_mf.md, eval/, v2/(환경 v2: v1_vs_v2.md, balance_v2.md, summary_v2.md, eval/)
-figures/            # 그림 (fig_*.png), 표 (tab_*.md), v2/(환경 v2 분석 출력)
-models/             # 학습된 모델 15개 (Release v1.0과 같음, v2_main_* 2개는 환경 v2)
+results/            # balance_report.md, benchmark.md, pilot*.md, summary.md, experiments.md, intervention.md, b1_ppo_mf.md, eval/, v2/(환경 v2: v1_vs_v2.md, balance_v2.md, summary_v2.md, eval/), v21/(환경 v2.1: v1_vs_v21.md, balance_v21.md, summary_v21.md, eval/)
+figures/            # 그림 (fig_*.png), 표 (tab_*.md), v2/·v21/(환경 v2·v2.1 분석 출력)
+models/             # 학습된 모델 17개 (Release v1.0과 같음, v2_main_* 2개는 환경 v2, v21_main_* 2개는 환경 v2.1)
 report/             # report.pptx, report.pdf
 viewer/             # index.html, app.js, style.css, replays/, screenshots/
 docs/
@@ -486,7 +518,7 @@ runs/               # 학습 산출물 (.gitignore)
 - 설계 문서: `docs/superpowers/specs/2026-12-04-tft-autobattler-rl-design.md`
 - 구현 계획: `docs/superpowers/plans/2026-12-04-tft-autobattler-rl.md`
 - 리플레이 뷰어 설계: `docs/superpowers/specs/2026-12-05-replay-viewer-design.md`
-- 환경 v2 설계: `docs/superpowers/specs/2026-12-09-env-v2-design.md`, 결과: `results/v2/v1_vs_v2.md`
+- 환경 v2 설계: `docs/superpowers/specs/2026-12-09-env-v2-design.md`, 결과: `results/v2/v1_vs_v2.md`(v2), `results/v21/v1_vs_v21.md`(v2.1)
 - 실제 TFT 조사: `docs/research/` (r1–r4)
 - 결과 요약: `results/summary.md`, 개입 실험·적응형 봇: `results/intervention.md`, 확장 B1: `results/b1_ppo_mf.md`, 실행 기록: `results/experiments.md`
 - 관련 연구, 수치 근거, 참고문헌: `docs/related_work.md`
